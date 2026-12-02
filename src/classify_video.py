@@ -1,0 +1,215 @@
+"""Single-step pipeline: classify each video directly with Gemini and a codebook.
+
+Reads cached videos from data/videos/ (run src.download_videos first), sends each
+video together with the codebook prompt to Gemini, and writes one JSON record per
+video to outputs/classify_video/<codebook>_<model>_<run_id>.jsonl.
+
+The run_id is a hash of everything that affects the output (model, prompt, codebook,
+temperature, thinking, ...). Re-running with identical settings resumes the same
+file and skips finished videos; changing any setting starts a new run file.
+
+Usage (from the repository root):
+    export GEMINI_API_KEY="..."
+    python -m src.classify_video --dry-run            # show the prompt and run_id only
+    python -m src.classify_video --limit 10           # small test
+    python -m src.classify_video                      # all cached videos
+    python -m src.classify_video --ids dev_ids.txt    # a fixed subset
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+from google.genai import types
+
+from src import gemini_utils as gu
+from src.codebook import Codebook, load_codebook
+from src.common import (append_jsonl, load_config, load_dataset, log_failure, now_iso,
+                        read_jsonl, resolve, select_rows, short_hash, video_path)
+
+TASK = "classify_video"
+USER_MESSAGE = "Watch this video and classify it according to the codebook."
+
+
+# ───────────────────────── prompt ─────────────────────────
+def output_instructions(include_reasoning: bool) -> str:
+    if include_reasoning:
+        return ("- Respond in JSON. First give a brief `reasoning` (2-4 sentences) explaining "
+                "which codebook criteria the video meets, then give the `label`.")
+    return "- Respond in JSON with only the `label` field."
+
+
+def build_system_prompt(template: str, codebook: Codebook, include_reasoning: bool,
+                        few_shot_block: str = "") -> str:
+    # str.replace rather than str.format so braces inside the codebook text are safe
+    return (template
+            .replace("{codebook}", codebook.render())
+            .replace("{label_list}", ", ".join(f'"{n}"' for n in codebook.label_names))
+            .replace("{output_instructions}", output_instructions(include_reasoning))
+            .replace("{few_shot_block}", few_shot_block)  # few-shot: not implemented yet
+            .strip())
+
+
+def response_schema(labels: list[str], include_reasoning: bool) -> types.Schema:
+    props = {"label": types.Schema(type=types.Type.STRING, enum=labels)}
+    order = ["label"]
+    if include_reasoning:
+        props["reasoning"] = types.Schema(type=types.Type.STRING)
+        order = ["reasoning", "label"]  # reasoning is generated before the label
+    return types.Schema(type=types.Type.OBJECT, properties=props, required=order,
+                        property_ordering=order)
+
+
+def parse_response(resp, labels: list[str], include_reasoning: bool) -> dict:
+    text = resp.text
+    if not text:
+        raise RuntimeError(f"empty response (finish_reason={gu.finish_reason(resp)})")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        raise RuntimeError(f"response is not valid JSON: {text[:200]!r}")
+    label = str(data.get("label", "")).strip()
+    if label not in labels:
+        raise RuntimeError(f"label {label!r} is not in the codebook")
+    return {"label": label, "reasoning": data.get("reasoning") if include_reasoning else None}
+
+
+# ───────────────────────── main ─────────────────────────
+def classify_one(row, cfg, client, model, gen_config, labels, include_reasoning, run_info,
+                 out_path, failed_log) -> bool:
+    vid = row["vid"]
+    path = video_path(cfg, vid)
+    gcfg = cfg["gemini"]
+    try:
+        with gu.video_part(client, path, gcfg.get("inline_limit_mb", 18)) as vpart:
+            resp = gu.generate(client, model, [vpart, USER_MESSAGE], gen_config,
+                               gcfg.get("max_retries", 5))
+        pred = parse_response(resp, labels, include_reasoning)
+    except Exception as e:
+        print(f"FAIL {vid}: {str(e)[:200]}")
+        log_failure(failed_log, vid, TASK, e)
+        return False
+
+    label_col = cfg["data"]["label_col"]
+    record = {
+        "vid": vid,
+        "video_id": row.get("video_id"),
+        "pred_label": pred["label"],
+        "reasoning": pred["reasoning"],
+        "human_label": row.get(label_col),
+        **{c: row.get(c) for c in cfg["data"].get("extra_cols", []) if c != label_col},
+        "video_size_mb": round(path.stat().st_size / 1024 / 1024, 2),
+        "finish_reason": gu.finish_reason(resp),
+        **gu.usage(resp),
+        **run_info,
+        "generated_at": now_iso(),
+    }
+    append_jsonl(out_path, record)
+    mark = "✓" if pred["label"] == record["human_label"] else "·"
+    print(f"{mark} {vid}: {pred['label']}  (human: {record['human_label']})")
+    return True
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", default="config.yaml")
+    ap.add_argument("--ids", help="text file with one vid per line")
+    ap.add_argument("--limit", type=int, help="only the first N rows (after --ids)")
+    ap.add_argument("--dry-run", action="store_true", help="print prompt and run info, make no API calls")
+    args = ap.parse_args()
+
+    cfg = load_config(args.config)
+    tcfg, gcfg = cfg[TASK], cfg["gemini"]
+    model = gcfg["model"]
+    include_reasoning = bool(tcfg.get("include_reasoning", True))
+
+    codebook = load_codebook(tcfg["codebook"])
+    labels = codebook.label_names
+    if codebook.empty_definitions():
+        print(f"Warning: codebook has no definitions for {codebook.empty_definitions()}; "
+              f"the model will only see the category names.")
+
+    template = resolve(tcfg["prompt_template"]).read_text(encoding="utf-8")
+    system_prompt = build_system_prompt(template, codebook, include_reasoning)
+
+    # Everything that affects model output goes into the run signature.
+    settings = {
+        "task": TASK,
+        "model": model,
+        "temperature": gcfg.get("temperature", 0.0),
+        "seed": gcfg.get("seed"),
+        "thinking": gu.thinking_settings(gcfg),
+        "media_resolution": gcfg.get("media_resolution"),
+        "include_reasoning": include_reasoning,
+        "shots": 0,
+        "prompt_hash": short_hash(system_prompt + "\n\n" + USER_MESSAGE),
+        "codebook": codebook.name,
+        "codebook_hash": codebook.hash,
+    }
+    run_id = short_hash(settings)
+    run_info = {"run_id": run_id, **{k: v for k, v in settings.items() if k != "task"}}
+
+    out_dir = resolve(tcfg["output_dir"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    stem = f"{codebook.name}_{model}_{run_id}"
+    out_path = out_dir / f"{stem}.jsonl"
+    failed_log = out_dir / f"{stem}_failed.log"
+
+    # Select rows, keep those with a cached video, skip those already done in this run.
+    df = load_dataset(cfg)
+    unknown = sorted(set(df[cfg["data"]["label_col"]]) - set(labels))
+    if unknown:
+        print(f"Warning: human labels not in the codebook: {unknown}")
+    df = select_rows(df, args.ids, args.limit)
+    cached = df[df["vid"].map(lambda v: video_path(cfg, v).exists())]
+    done = {r["vid"] for r in read_jsonl(out_path) if r.get("pred_label")}
+    todo = cached[~cached["vid"].isin(done)]
+
+    print(f"Run {run_id}  ->  {out_path.relative_to(resolve('.'))}")
+    print(f"{len(df)} selected | {len(df) - len(cached)} not cached (run src.download_videos) | "
+          f"{len(done & set(cached['vid']))} already done | {len(todo)} to classify\n")
+
+    if args.dry_run:
+        print("=" * 30 + " SYSTEM PROMPT " + "=" * 30)
+        print(system_prompt)
+        print("=" * 30 + " USER MESSAGE " + "=" * 31)
+        print("[video]\n" + USER_MESSAGE)
+        print("=" * 75)
+        print(json.dumps(settings, indent=2, ensure_ascii=False))
+        return
+
+    # Save run metadata (full prompt + settings) once per run for reproducibility.
+    meta_path = out_dir / f"{stem}.meta.json"
+    if not meta_path.exists():
+        meta_path.write_text(json.dumps({**settings, "run_id": run_id, "created_at": now_iso(),
+                                         "system_prompt": system_prompt, "user_message": USER_MESSAGE,
+                                         "codebook_path": str(codebook.path)},
+                                        indent=2, ensure_ascii=False), encoding="utf-8")
+
+    client = gu.make_client()
+    gen_config = gu.build_generation_config(gcfg, system_prompt, response_schema(labels, include_reasoning))
+
+    ok = 0
+    rows = todo.to_dict("records")
+    with ThreadPoolExecutor(max_workers=tcfg.get("workers", 4)) as pool:
+        futs = [pool.submit(classify_one, r, cfg, client, model, gen_config, labels,
+                            include_reasoning, run_info, out_path, failed_log) for r in rows]
+        for i, f in enumerate(as_completed(futs), 1):
+            ok += bool(f.result())
+            if i % 50 == 0:
+                print(f"── progress {i}/{len(rows)}, {ok} ok")
+
+    print(f"\nDone: {ok} classified, {len(rows) - ok} failed. Results: {out_path}")
+    if len(rows) - ok:
+        print(f"Failures logged to {failed_log}. Re-run the same command to retry them.")
+
+    # Quick accuracy summary over the whole run file (full evaluation comes later).
+    recs = read_jsonl(out_path)
+    if recs:
+        acc = sum(r["pred_label"] == r["human_label"] for r in recs) / len(recs)
+        print(f"Raw agreement with human labels so far: {acc:.1%} (n={len(recs)})")
+
+
+if __name__ == "__main__":
+    main()

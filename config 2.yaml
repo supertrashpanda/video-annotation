@@ -1,0 +1,33 @@
+# Project configuration. All paths are relative to the repository root.
+
+data:
+  csv: data/raw.csv            # must contain a `video_url` column
+  label_col: label             # human reference label (target of classification)
+  extra_cols: [category, desc] # copied into output records for later analysis
+  video_dir: data/videos       # local cache written by src/download_videos.py
+
+download:
+  ratio: 720p                  # preferred resolution; falls back to the original URL
+  workers: 4
+  max_video_mb: 500
+
+classify_video:
+  codebook: codebooks/douyin_label.yaml
+  prompt_template: prompts/classify_video.md
+  output_dir: outputs/classify_video
+  include_reasoning: true      # true -> {"reasoning", "label"}; false -> {"label"} only
+  workers: 4                   # concurrent requests; lower this if you hit rate limits
+
+gemini:
+  model: gemini-3.5-flash
+  temperature: 0.0             # greedy decoding
+  seed: null                   # optional integer
+  # Thinking settings. Set ONE of `level` or `budget` (or leave both null for the
+  # model default). Which values are accepted depends on the model; if the API
+  # rejects a setting, check the model page in Google AI Studio.
+  thinking:
+    level: MINIMAL             # MINIMAL | LOW | MEDIUM | HIGH | null
+    budget: null               # integer token budget (older models), or null
+  media_resolution: null       # MEDIA_RESOLUTION_LOW | MEDIUM | HIGH | null (model default)
+  inline_limit_mb: 18          # larger videos go through the File API
+  max_retries: 5

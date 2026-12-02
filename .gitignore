@@ -1,0 +1,13 @@
+# data (videos are large; raw data may be subject to data-use restrictions)
+data/videos/*
+!data/videos/.gitkeep
+data/*.csv
+# outputs
+outputs/*
+!outputs/.gitkeep
+# secrets / env
+.env
+*.key
+__pycache__/
+.venv/
+.DS_Store

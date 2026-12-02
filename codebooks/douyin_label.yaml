@@ -1,0 +1,45 @@
+# Codebook for the Douyin government-video `label` task.
+#
+# Structure follows Halterman & Keith (2026), "Codebook LLMs": each category has
+# a definition, clarifications (what is included), negative clarifications
+# (what is excluded), and positive / negative examples.
+#
+# TODO: fill in the definitions from the original codebook (Lu et al. 2025).
+# Empty fields are skipped when the prompt is rendered.
+# `name` must match the values in the data's label column exactly.
+
+name: douyin_label
+version_note: "placeholder - definitions not yet filled in"
+
+task_description: >-
+  Classify short videos posted by Chinese government accounts on Douyin
+  into one of the following categories.
+
+labels:
+  - name: party-line propaganda
+    definition: ""
+    clarifications: []
+    negative_clarifications: []
+    positive_examples: []
+    negative_examples: []
+
+  - name: government announcements
+    definition: ""
+    clarifications: []
+    negative_clarifications: []
+    positive_examples: []
+    negative_examples: []
+
+  - name: moral society
+    definition: ""
+    clarifications: []
+    negative_clarifications: []
+    positive_examples: []
+    negative_examples: []
+
+  - name: entertainment
+    definition: ""
+    clarifications: []
+    negative_clarifications: []
+    positive_examples: []
+    negative_examples: []
