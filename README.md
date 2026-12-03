@@ -24,12 +24,16 @@ All commands are run from the repository root.
 # 1. Cache videos locally (skips files already downloaded; re-run to retry failures)
 python -m src.download_videos --limit 20
 
-# 2. Inspect the rendered prompt and run settings without calling the API
+# 2. Sample (cap per label) and split into train/dev/test -> data/splits/
+python -m src.make_splits --dry-run      # preview sizes and video availability
+python -m src.make_splits
+
+# 3. Inspect the rendered prompt and run settings without calling the API
 python -m src.classify_video --dry-run
 
-# 3. Classify
+# 4. Classify
 python -m src.classify_video --limit 20
-python -m src.classify_video --ids path/to/dev_ids.txt
+python -m src.classify_video --ids data/splits/dev_ids.txt
 ```
 
 ## Layout
@@ -43,6 +47,7 @@ src/
   codebook.py               load + render codebook (shared with the future text classifier)
   gemini_utils.py           generation config, video input, retries, token usage
   download_videos.py        local video cache: data/videos/{vid}.mp4
+  make_splits.py            label-capped sampling + stratified train/dev/test split
   classify_video.py         single-step pipeline
 outputs/classify_video/     <codebook>_<model>_<run_id>.jsonl (+ .meta.json, _failed.log)
 ```
@@ -62,5 +67,5 @@ finish reason, and the run settings.
 
 ## Not yet implemented
 
-few-shot prompting, train/dev/test split, `describe_video`, `classify_text`,
+few-shot prompting, `describe_video`, `classify_text`,
 open-weight models (Qwen-Omni, Qwen/Gemma text models), evaluation, ASR+OCR baseline.

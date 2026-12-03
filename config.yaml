@@ -12,6 +12,20 @@ download:
   workers: 4
   max_video_mb: 500
 
+splits:
+  output_dir: data/splits      # writes train/dev/test_ids.txt and splits.csv
+  seed: 20261202
+  strata_col: category         # stratify within each label by this column
+  max_per_label: 500           # cap per label; labels with fewer videos keep all of them
+  ratios: {train: 25, dev: 75, test: 200}   # relative sizes within each label
+  require_cached: true         # sample only from videos already in data/videos
+  # Videos whose titles appear as examples in the codebook: always put in train
+  # so they never end up in dev/test (avoids leakage).
+  force_train:
+    - v0300fd70000bt35cjfae8n0pf49m5bg   # 习近平向中国人民警察队伍授旗并致训词
+    - v0200f280000brai75suatl3v0udf8kg   # 漫天冰雹下，警察蜀黍的怀抱好温暖
+    - v0200f6c0000bsh795ldnm2jasj980og   # 鹿邑一门店发生火灾致5人死亡
+
 classify_video:
   codebook: codebooks/douyin_label.yaml
   prompt_template: prompts/classify_video.md
