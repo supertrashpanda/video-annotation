@@ -21,12 +21,13 @@ that parses them as numbers (Excel, `read.csv` without `colClasses`).
 All commands are run from the repository root.
 
 ```bash
-# 1. Cache videos locally (skips files already downloaded; re-run to retry failures)
-python -m src.download_videos --limit 20
-
-# 2. Sample (cap per label) and split into train/dev/test -> data/splits/
-python -m src.make_splits --dry-run      # preview sizes and video availability
+# 1. Sample (cap per label) and split into train/dev/test -> data/splits/
+python -m src.make_splits --dry-run      # preview sizes
 python -m src.make_splits
+
+# 2. Download only the sampled videos (re-run to retry failures; some will be gone)
+python -m src.download_videos --ids data/splits/all_ids.txt
+python -m src.make_splits --report       # usable videos per split / label (attrition)
 
 # 3. Inspect the rendered prompt and run settings without calling the API
 python -m src.classify_video --dry-run

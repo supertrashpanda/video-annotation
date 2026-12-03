@@ -18,7 +18,7 @@ splits:
   strata_col: category         # stratify within each label by this column
   max_per_label: 500           # cap per label; labels with fewer videos keep all of them
   ratios: {train: 25, dev: 75, test: 200}   # relative sizes within each label
-  require_cached: true         # sample only from videos already in data/videos
+  require_cached: false        # false: sample from the whole CSV, then download the sample
   # Videos whose titles appear as examples in the codebook: always put in train
   # so they never end up in dev/test (avoids leakage).
   force_train:
