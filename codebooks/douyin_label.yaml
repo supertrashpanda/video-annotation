@@ -93,13 +93,13 @@ labels:
 
   - name: entertainment
     definition: >-
-      Content unrelated to political life whose main purpose is to attract
+      Content unrelated to politics whose main purpose is to attract
       viewers, including entertainment content, local advertising, and negative
       sensational content.
     clarifications:
-      - "Entertainment: funny, cute, or surprising scenes, performances, animals, etc."
+      - "Entertainment: funny, cute, or surprising scenes, performances, sketches, animals, etc."
       - "Local advertising: promoting local sights, foods, resources, or other local claims to fame."
-      - "Negative sensational content: accidents, disasters, deaths, or other negative events presented as appealing or threatening news."
+      - "Negative sensational content: accidents, disasters, deaths, or other negative news that are appealing or threatening."
     negative_clarifications:
       - "If a negative event is framed around heroic rescuers or the punishment of wrongdoers, code moral society."
     positive_examples:
