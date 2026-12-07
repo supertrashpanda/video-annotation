@@ -28,6 +28,7 @@ splits:
     - v0300fd70000bt35cjfae8n0pf49m5bg   # 习近平向中国人民警察队伍授旗并致训词
     - v0200f280000brai75suatl3v0udf8kg   # 漫天冰雹下，警察蜀黍的怀抱好温暖
     - v0200f6c0000bsh795ldnm2jasj980og   # 鹿邑一门店发生火灾致5人死亡
+    - v0d00fd10000buuan0a02i7djbc5kdd0   # 正宁县第十七届人民代表大会第五次会议主席团第一次会议
 
 classify_video:
   codebook: codebooks/douyin_label.yaml

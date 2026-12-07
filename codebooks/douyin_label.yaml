@@ -49,6 +49,7 @@ labels:
       - "大学教师讲党史：讲到动情之处，她潸然泪下 (A university teacher teaching Party history bursts into tears)"
       - "习近平向中国人民警察队伍授旗并致训词 (Xi Jinping confers a flag on China's police force and gives a speech)"
       - "同比增长16.8%！8月份，完成交通固定资产投资3298亿元 (16.8% year-on-year growth in transport fixed-asset investment)"
+      - "正宁县第十七届人民代表大会第五次会议主席团第一次会议 (First presidium meeting of the 5th session of the 17th Zhengning County People's Congress)"
     negative_examples: []
 
   - name: moral society
