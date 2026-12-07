@@ -11,20 +11,19 @@
 # negative examples. Empty fields are skipped when the prompt is rendered.
 # `name` must match the values in the data's label column exactly.
 #
-# Subcategories in data/raw.csv (`category` column) per label:
-#   party-line propaganda:    Party-line ideology, National leaders, Performance legitimacy
+# Mapping from the original subcategories (`category` column) to labels, following
+# Appendix D. Videos coded as Nationalism (In/out-group Nationalism, Mega
+# achievements) or Other (News, Others) are excluded from this dataset.
+#   party-line propaganda:    Party-line ideology, National leaders, Performance legitimacy,
+#                             Government routines (Appendix D lists "government meetings
+#                             and routine activities" under performance legitimacy)
 #   moral society:            Morality of officials, Morality of ordinary people,
 #                             Punishment for immorality
-#   government announcements: Government routines
-#   entertainment:            Entertainment, Negative sensational
-#
-# OPEN ISSUE: Appendix D puts "government meetings and routine activities" under
-# Party-line (performance legitimacy), but in raw.csv the subcategory
-# "Government routines" is labeled `government announcements`. The definitions
-# below follow raw.csv's mapping; check this against example videos before use.
+#   government announcements: Announcements/policies/guidance on life
+#   entertainment:            Entertainment, Local advertising, Negative sensational
 
 name: douyin_label
-version_note: "v0 - drafted from Lu et al. (2025) Appendix D; not yet validated on dev set"
+version_note: "v1 - Appendix D subcategory mapping (Government routines -> party-line); not yet validated on dev set"
 
 task_description: >-
   The videos were posted on Douyin (the Chinese version of TikTok) by accounts
@@ -42,7 +41,7 @@ labels:
     clarifications:
       - "CCP or central-government ideology, e.g. Marxism, socialism and revolutionary culture, Core Socialist Values, Party history education - including ideology presented in a soft, emotional style."
       - "Central-level CCP leaders (e.g. Xi Jinping) shown positively: their speeches, meetings, and activities."
-      - "Performance legitimacy: macroeconomic performance and development such as GDP growth, investment figures, poverty alleviation, rural revitalization, and major construction projects."
+      - "Performance legitimacy: macroeconomic performance and development such as GDP growth, investment figures, poverty alleviation, rural revitalization, and construction projects at the central and local levels, as well as government meetings and routine activities."
     negative_clarifications:
       - "Local officials, police, or firefighters helping individual citizens belong to moral society, not party-line propaganda."
       - "Practical notices and policy information relevant to people's daily lives belong to government announcements."
@@ -76,16 +75,14 @@ labels:
   - name: government announcements
     definition: >-
       Information provided by the government that is relevant to people's
-      everyday lives, including announcements, policies, government practices
-      and routine activities, and guidance or advice on how people should go
-      about their lives.
+      everyday lives, including announcements, government practices, policies,
+      and suggestions for how people should go about their lives.
     clarifications:
       - "Local policies that benefit residents (e.g. pension increases)."
-      - "Notices about actions with broad local impact (e.g. scheduled power cuts, road closures)."
-      - "General knowledge and practical advice (e.g. health, safety, anti-fraud tips)."
-      - "Routine government activities and work reports (see the open issue noted at the top of this file)."
+      - "Government actions with broad impact on residents (e.g. scheduled power cuts)."
+      - "Knowledge and general advice for everyday life (e.g. whether a common food additive is harmful)."
     negative_clarifications:
-      - "National economic performance and development achievements belong to party-line propaganda."
+      - "Economic performance, development achievements, and government meetings or routine activities belong to party-line propaganda."
       - "Stories about specific people behaving virtuously belong to moral society, even if posted by a government account."
     positive_examples:
       - "退休人员基本养老金涨4.5%！ (Basic pensions for retirees rise by 4.5%)"
@@ -96,11 +93,11 @@ labels:
   - name: entertainment
     definition: >-
       Content unrelated to political life whose main purpose is to attract
-      viewers, including light entertainment, promotion of local attractions,
-      and negative sensational news.
+      viewers, including entertainment content, local advertising, and negative
+      sensational content.
     clarifications:
       - "Entertainment: funny, cute, or surprising scenes, performances, animals, etc."
-      - "Local promotion: local sights, food, resources, or other local claims to fame."
+      - "Local advertising: promoting local sights, foods, resources, or other local claims to fame."
       - "Negative sensational content: accidents, disasters, deaths, or other negative events presented as appealing or threatening news."
     negative_clarifications:
       - "If a negative event is framed around heroic rescuers or the punishment of wrongdoers, code moral society."

@@ -10,8 +10,10 @@ Procedure (all settings in the `splits` section of config.yaml):
   2. Cap: for each label, keep at most `max_per_label` videos. If a label has more,
      sample down proportionally to the `strata_col` subcategories (largest
      remainder rounding), so subcategory shares within the label are preserved.
-  3. Split: within each (label, subcategory) group, assign videos to train / dev /
-     test in proportion to `ratios`.
+  3. Split: within each label, assign videos to train / dev / test in proportion
+     to `ratios`, stratified by subcategory. Small labels (fewer than
+     `small_label.below` videos) keep only `small_label.train` videos in train;
+     the rest is split dev:test by `ratios`.
   4. `force_train` vids (codebook example videos) are always kept and put in train.
 
 Videos that later fail to download stay in the split files; downstream scripts
@@ -70,18 +72,42 @@ def cap_label(group: pd.DataFrame, cap: int, strata_col: str, rng) -> pd.DataFra
     return pd.concat(kept)
 
 
-def split_group(g: pd.DataFrame, ratios: dict[str, float], rng) -> pd.Series:
-    """Assign split names to one (label, subcategory) group."""
-    counts = allocate(len(g), ratios)
-    forced = g[g["_forced"]].index.tolist()
-    rest = g[~g["_forced"]].sample(frac=1, random_state=rng).index.tolist()
-    out = pd.Series(index=g.index, dtype=object)
-    out[forced] = "train"
-    n_train = max(counts["train"] - len(forced), 0)
-    order = ["train"] * n_train + ["dev"] * counts["dev"] + ["test"] * counts["test"]
-    order = order[: len(rest)] + ["test"] * max(len(rest) - len(order), 0)
-    out[rest] = order
-    return out
+def split_counts(n: int, n_forced: int, ratios: dict[str, float], small: dict | None) -> dict[str, int]:
+    """Number of videos per split for one label.
+    Labels with fewer than small["below"] videos keep only small["train"] in train
+    (enough for codebook / few-shot examples); the rest is split dev:test by `ratios`."""
+    if small and n < int(small["below"]):
+        n_train = min(max(int(small["train"]), n_forced), n)
+        rest = allocate(n - n_train, {"dev": ratios["dev"], "test": ratios["test"]})
+        return {"train": n_train, **rest}
+    counts = allocate(n, ratios)
+    shortfall = n_forced - counts["train"]
+    if shortfall > 0:  # more forced videos than the train quota: take them from test
+        counts["train"] += shortfall
+        counts["test"] -= shortfall
+    return counts
+
+
+def stratified_order(g: pd.DataFrame, strata_col: str, rng) -> list:
+    """Random order of rows in which every prefix has roughly the label's
+    subcategory proportions (systematic interleaving of shuffled strata)."""
+    keys = []
+    for _, sub in g.groupby(strata_col, sort=True):
+        sub = sub.sample(frac=1, random_state=rng)
+        pos = (np.arange(len(sub)) + rng.uniform()) / len(sub)
+        keys.append(pd.Series(pos, index=sub.index))
+    return pd.concat(keys).sort_values(kind="stable").index.tolist()
+
+
+def split_label(g: pd.DataFrame, strata_col: str, ratios: dict[str, float],
+                small: dict | None, rng) -> pd.Series:
+    """Assign train/dev/test to all videos of one label, stratified by subcategory.
+    Forced videos are put in train first."""
+    forced = g.index[g["_forced"]].tolist()
+    rest = stratified_order(g[~g["_forced"]], strata_col, rng)
+    counts = split_counts(len(g), len(forced), ratios, small)
+    names = (["train"] * counts["train"] + ["dev"] * counts["dev"] + ["test"] * counts["test"])
+    return pd.Series(names, index=forced + rest)
 
 
 def main():
@@ -124,8 +150,9 @@ def main():
 
     sampled = pd.concat([cap_label(g, cap, strata_col, rng)
                          for _, g in pool.groupby(label_col, sort=True)])
-    sampled["split"] = pd.concat([split_group(g, ratios, rng)
-                                  for _, g in sampled.groupby([label_col, strata_col], sort=True)])
+    small = scfg.get("small_label")
+    sampled["split"] = pd.concat([split_label(g, strata_col, ratios, small, rng)
+                                  for _, g in sampled.groupby(label_col, sort=True)])
 
     summary = (sampled.groupby([label_col, strata_col, "split"]).size()
                       .unstack("split", fill_value=0).reindex(columns=SPLITS, fill_value=0))
