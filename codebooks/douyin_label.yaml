@@ -39,8 +39,8 @@ labels:
       its central-level leaders, or the state's economic and development
       performance.
     clarifications:
-      - "CCP or central-government ideology, e.g. Marxism, socialism and revolutionary culture, Core Socialist Values, Party history education - including ideology presented in a soft, emotional style."
-      - "Central-level CCP leaders (e.g. Xi Jinping) shown positively: their speeches, meetings, and activities."
+      - "CCP or central-government ideology, e.g. Marxism, socialism, revolutionary culture, Core Socialist Values, Party history education - including ideology presented in a soft, emotional style."
+      - "Central-level CCP leaders (e.g. Xi Jinping) shown: their speeches, meetings, and activities."
       - "Performance legitimacy: macroeconomic performance and development such as GDP growth, investment figures, poverty alleviation, rural revitalization, and construction projects at the central and local levels, as well as government meetings and routine activities."
     negative_clarifications:
       - "Local officials, police, or firefighters helping individual citizens belong to moral society, not party-line propaganda."
@@ -60,7 +60,7 @@ labels:
       good, moral society.
     clarifications:
       - "Morality of officials and security personnel: government officials, police, firefighters, soldiers, or medical workers helping people or society, or showing competence and kindness (e.g. police solving a major case, comforting a citizen)."
-      - "Morality of ordinary people: ordinary people following social, professional, family, or personal ethics; everyday heroism and kindness between citizens."
+      - "Morality of ordinary people: ordinary people following social, professional ethics, family, or personal virtues, such as everyday heroism and kindness between citizens."
       - "Punishment for immoral behavior: wrongdoers (e.g. fraudsters, drunk drivers, people who harm others) being caught, punished, or publicly corrected."
       - "Emotional music, captions such as 致敬 (salute) or 暖心 (heartwarming), and low-quality footage (CCTV, phone video) are common in this category."
     negative_clarifications:
@@ -79,8 +79,8 @@ labels:
       everyday lives, including announcements, government practices, policies,
       and suggestions for how people should go about their lives.
     clarifications:
-      - "Local policies that benefit residents (e.g. pension increases)."
-      - "Government actions with broad impact on residents (e.g. scheduled power cuts)."
+      - "Content publicizing beneficial local policies (e.g. pension increases)."
+      - "Notice about government actions with broad impact (e.g. scheduled power cuts)."
       - "Knowledge and general advice for everyday life (e.g. whether a common food additive is harmful)."
     negative_clarifications:
       - "Economic performance, development achievements, and government meetings or routine activities belong to party-line propaganda."
