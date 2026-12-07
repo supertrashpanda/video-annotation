@@ -1,0 +1,24 @@
+{
+  "seed": 20261202,
+  "strata_col": "category",
+  "max_per_label": 500,
+  "ratios": {
+    "train": 25,
+    "dev": 75,
+    "test": 200
+  },
+  "small_label": {
+    "below": 200,
+    "train": 5
+  },
+  "require_cached": false,
+  "force_train": [
+    "v0300fd70000bt35cjfae8n0pf49m5bg",
+    "v0200f280000brai75suatl3v0udf8kg",
+    "v0200f6c0000bsh795ldnm2jasj980og",
+    "v0d00fd10000buuan0a02i7djbc5kdd0"
+  ],
+  "created_at": "2026-12-07T19:29:50.853505+00:00",
+  "n_candidates": 4966,
+  "n_sampled": 1590
+}

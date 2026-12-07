@@ -1,0 +1,12 @@
+label,category,train,dev,test,total
+entertainment,Entertainment,38,116,312,466
+entertainment,Local advertising,2,5,12,19
+entertainment,Negative sensational,2,4,9,15
+government announcements,Announcements/policies/guidance on life,5,23,62,90
+moral society,Morality of officials,15,41,112,168
+moral society,Morality of ordinary people,13,42,109,164
+moral society,Punishment for immorality,14,42,112,168
+party-line propaganda,Government routines,15,45,119,179
+party-line propaganda,National leaders,5,11,29,45
+party-line propaganda,Party-line ideology,7,23,63,93
+party-line propaganda,Performance legitimacy,15,46,122,183
