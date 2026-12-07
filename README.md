@@ -12,18 +12,41 @@ pip install -r requirements.txt
 export GEMINI_API_KEY="..."          # never commit the key
 ```
 
-Put the dataset at `data/raw.csv` (needs a `video_url` column; the human label column is
-set in `config.yaml`). Read IDs as strings: 19-digit Douyin IDs are corrupted by any tool
-that parses them as numbers (Excel, `read.csv` without `colClasses`).
+## Data
+
+`data/raw.csv` holds 4,966 human-coded Douyin videos from government-affiliated accounts,
+from the coding in Lu et al. (2025). Columns:
+
+| column | content |
+|---|---|
+| `video_id` | 19-digit Douyin video ID (read as text) |
+| `desc` | video caption / title |
+| `category` | original subcategory from the human coding |
+| `video_url` | play URL; the `video_id=` parameter in it (`vid`) is the key used by all scripts |
+| `source_file` | source file the row came from |
+| `label` | one of 4 categories, mapped from `category` following Appendix D |
+
+| label | subcategories (`category`) | n |
+|---|---|---|
+| party-line propaganda | Party-line ideology, National leaders, Performance legitimacy, Government routines | 1,111 |
+| moral society | Morality of officials, Morality of ordinary people, Punishment for immorality | 3,069 |
+| entertainment | Entertainment, Local advertising, Negative sensational | 696 |
+| government announcements | Announcements/policies/guidance on life | 90 |
+
+Government routines is mapped to party-line because Appendix D lists government meetings
+and routine activities under performance legitimacy. Videos coded as Nationalism or Other
+are not included.
+
+Read IDs as strings: 19-digit Douyin IDs are corrupted by any tool that parses them as
+numbers (Excel; R `read.csv`/`read_csv` without specifying the column type).
 
 ## Workflow
 
 All commands are run from the repository root.
 
 ```bash
-# 1. Sample (cap per label) and split into train/dev/test -> data/splits/
-python -m src.make_splits --dry-run      # preview sizes
-python -m src.make_splits
+# 1. Splits are fixed and versioned in data/splits/ (see "Splits") - do not regenerate.
+#    Only if data/raw.csv changes: python -m src.make_splits --overwrite
 
 # 2. Download only the sampled videos (re-run to retry failures; some will be gone)
 python -m src.download_videos --ids data/splits/all_ids.txt
@@ -37,12 +60,44 @@ python -m src.classify_video --limit 20
 python -m src.classify_video --ids data/splits/dev_ids.txt
 ```
 
+## Splits
+
+`data/splits/` is generated once by `src/make_splits.py` (settings in the `splits`
+section of `config.yaml`, seed 20261202) and committed, so every experiment uses the
+same sets:
+
+- Each label is capped at 500 videos, down-sampled proportionally to its subcategories.
+- Within each label, videos are split train : dev : test = 25 : 75 : 200, stratified by
+  subcategory. Labels with fewer than 200 videos keep only 5 in train; the rest is split
+  dev : test.
+- Videos used as examples in the codebook (`splits.force_train`) are always in train.
+
+| label | train | dev | test |
+|---|---|---|---|
+| party-line propaganda | 42 | 125 | 333 |
+| moral society | 42 | 125 | 333 |
+| entertainment | 42 | 125 | 333 |
+| government announcements | 5 | 23 | 62 |
+| total | 131 | 398 | 1,061 |
+
+**train** only supplies codebook / few-shot examples. **dev** is for developing the
+codebook, prompts, and other design choices. **test** is held out until the final
+evaluation and is run once.
+
+Counts are before download attrition; `python -m src.make_splits --report` shows how many
+videos per split and label are actually available.
+
 ## Layout
 
 ```
 config.yaml                 model, decoding, thinking, paths, concurrency
-codebooks/douyin_label.yaml codebook (Halterman & Keith 2026 structure) - TODO: definitions
+codebooks/douyin_label.yaml codebook v1, adapted from Lu et al. (2025) Appendix D
+                            (Halterman & Keith 2026 structure)
 prompts/classify_video.md   task instructions; {codebook} etc. are filled in by code
+data/
+  raw.csv                   human-coded dataset (see "Data")
+  splits/                   fixed train/dev/test ids, splits.csv, split_summary.csv
+  videos/                   local video cache (not in git)
 src/
   common.py                 config, dataset loading (vid key), JSONL helpers
   codebook.py               load + render codebook (shared with the future text classifier)
