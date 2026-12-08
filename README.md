@@ -90,13 +90,15 @@ videos per split and label are actually available.
 ## Codebook and model output
 
 `codebooks/douyin_label.yaml` defines the 4 categories. Each category has a definition,
-its **subcategories** (name + definition; names match the `category` column), what it
-does not include, and example video titles. The prompt states that a video belongs to a
-category if it fits any one of that category's subcategories.
+its **subcategories** (name, definition, and example video titles), and what it does not
+include. The prompt states that a video belongs to a category if it fits any one of that
+category's subcategories. Subcategory names match the `category` column, except that
+government announcements is split into Announcements, Policies, and Guidance on life
+(the three types of content Appendix D describes for this category).
 
 The classification target is the 4-category `label`. With `include_subcategory: true`
 (config), the model answers in this order: `reasoning` -> `subcategory` (the
-subcategory it relies on, one of 11) -> `label`. The subcategory is a structured
+subcategory it relies on, one of 13) -> `label`. The subcategory is a structured
 justification: it is recorded, and checked for consistency with the label (an
 inconsistent pair is flagged, not treated as a failure), but it is **not** compared with
 the human subcategory in evaluation.
@@ -105,7 +107,7 @@ the human subcategory in evaluation.
 
 ```
 config.yaml                 model, decoding, thinking, paths, concurrency
-codebooks/douyin_label.yaml codebook v1.2, adapted from Lu et al. (2025) Appendix D
+codebooks/douyin_label.yaml codebook v1.3, adapted from Lu et al. (2025) Appendix D
                             (builds on Halterman & Keith 2026; explicit subcategories)
 prompts/classify_video.md   task instructions; {codebook} etc. are filled in by code
 data/

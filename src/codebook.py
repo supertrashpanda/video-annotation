@@ -7,12 +7,13 @@ definitions; only the surrounding task instructions differ.
 Codebook structure (YAML), per category (`labels` list):
     name                     category name; must match the data's label column
     definition               category definition
-    subcategories            list of {name, definition}; names must match the
-                             data's subcategory column. A video belongs to a
-                             category if it fits any one of its subcategories.
+    subcategories            list of {name, definition, examples}. A video
+                             belongs to a category if it fits any one of its
+                             subcategories. `examples` are example video titles
+                             for that subcategory.
     clarifications           optional extra inclusion notes (not subcategories)
     negative_clarifications  what does not belong to this category
-    positive_examples        example video titles
+    positive_examples        example video titles not tied to a subcategory
     negative_examples        titles of videos that do not belong here
 """
 from __future__ import annotations
@@ -32,6 +33,7 @@ HIERARCHY_NOTE = ("Each category is defined by its subcategories. A video belong
 class Subcategory:
     name: str
     definition: str = ""
+    examples: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -90,8 +92,13 @@ class Codebook:
                 block.append(f"Definition: {l.definition.strip()}")
             if l.subcategories:
                 block.append("Subcategories:")
-                block.extend(f"- {s.name}: {s.definition.strip()}" if s.definition.strip()
-                             else f"- {s.name}" for s in l.subcategories)
+                for s in l.subcategories:
+                    block.append(f"- {s.name}: {s.definition.strip()}" if s.definition.strip()
+                                 else f"- {s.name}")
+                    examples = [e.strip() for e in s.examples if e and e.strip()]
+                    if examples:
+                        block.append("  Examples:")
+                        block.extend(f"  - {e}" for e in examples)
             _add_list(block, "Includes", l.clarifications)
             _add_list(block, "Does not include", l.negative_clarifications)
             _add_list(block, "Examples", l.positive_examples)
@@ -112,10 +119,11 @@ def _load_subcategories(items, label_name: str) -> list[Subcategory]:
     for s in items or []:
         if not isinstance(s, dict) or "name" not in s:
             raise ValueError(f"Subcategories of {label_name!r} must be mappings with a `name`.")
-        unknown = set(s) - {"name", "definition"}
+        unknown = set(s) - {"name", "definition", "examples"}
         if unknown:
             raise ValueError(f"Unknown subcategory fields {unknown} in {label_name!r}")
-        subs.append(Subcategory(name=str(s["name"]).strip(), definition=s.get("definition") or ""))
+        subs.append(Subcategory(name=str(s["name"]).strip(), definition=s.get("definition") or "",
+                                examples=s.get("examples") or []))
     return subs
 
 
