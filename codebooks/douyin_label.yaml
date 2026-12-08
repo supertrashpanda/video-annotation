@@ -5,7 +5,7 @@
 # This file holds the FIXED part of the prompt: category and subcategory
 # definitions, paraphrased from Appendix D. It is never edited by the optimizer.
 # Example titles (`examples`) and boundary rules between categories
-# (`clarification`, formerly negative clarifications) are mutable and live in
+# (`clarifications`, formerly negative clarifications) are mutable and live in
 # prompts/mutable/douyin_label_v0.yaml.
 #
 # Content NOT from Appendix D: the specific wrongdoer examples in the definition of

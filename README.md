@@ -94,12 +94,12 @@ The system prompt is assembled from a template with placeholders
 them in. Each video is then sent as the user message with one short instruction.
 
 ```
-role and task                      fixed     template
-## Codebook       {codebook}       fixed     codebooks/douyin_label.yaml (rendered)
-## Examples       {examples}       mutable   prompts/mutable/douyin_label_v0.yaml
-## Clarification  {clarification}  mutable   prompts/mutable/douyin_label_v0.yaml
-## Instructions   {label_list},    fixed     category names from the codebook;
-                  {output_instructions}      output format from the config switches
+role and task                        fixed     template
+## Codebook        {codebook}        fixed     codebooks/douyin_label.yaml (rendered)
+## Examples        {examples}        mutable   prompts/mutable/douyin_label_v0.yaml
+## Clarifications  {clarifications}  mutable   prompts/mutable/douyin_label_v0.yaml
+## Instructions    {label_list},     fixed     category names from the codebook;
+                    {output_instructions}      output format from the config switches
 ```
 
 - **Fixed part** - the codebook: definitions of the 4 categories and their 13
@@ -108,9 +108,9 @@ role and task                      fixed     template
   it fits any one of that category's subcategories.
 - **Mutable part** - two components that may be revised by hand or by GEPA:
   `examples` (example video titles, each tagged with its subcategory) and
-  `clarification` (boundary rules between categories; written for this project, not
+  `clarifications` (boundary rules between categories; written for this project, not
   from Appendix D). For GEPA, these two texts are the whole candidate
-  (`{"examples": ..., "clarification": ...}`); the fixed parts are added by our code
+  (`{"examples": ..., "clarifications": ...}`); the fixed parts are added by our code
   when a candidate is evaluated, so the optimizer cannot edit them.
 - The output is also constrained by a JSON schema passed to the API (allowed labels and
   subcategories, field order), which is fixed.
@@ -137,8 +137,8 @@ the human subcategory in evaluation.
 config.yaml                 model, decoding, thinking, paths, concurrency
 codebooks/douyin_label.yaml codebook v2.0 (fixed): category + subcategory definitions,
                             adapted from Lu et al. (2025) Appendix D
-prompts/mutable/            mutable prompt components: examples, clarification
-prompts/classify_video.md   prompt template; {codebook}, {examples}, {clarification} etc.
+prompts/mutable/            mutable prompt components: examples, clarifications
+prompts/classify_video.md   prompt template; {codebook}, {examples}, {clarifications} etc.
                             are filled in by code
 data/
   raw.csv                   human-coded dataset (see "Data")
