@@ -31,7 +31,7 @@ from src.common import (append_jsonl, load_config, load_dataset, log_failure, no
                         read_jsonl, resolve, select_rows, short_hash, video_path)
 
 TASK = "classify_video"
-MUTABLE_KEYS = ("examples", "guidance")  # prompt components that may be edited / optimized
+MUTABLE_KEYS = ("examples", "clarification")  # prompt components that may be edited / optimized
 USER_MESSAGE = "Watch this video and classify it according to the codebook."
 
 
@@ -57,7 +57,7 @@ def output_instructions(include_reasoning: bool, include_subcategory: bool) -> s
 def build_system_prompt(template: str, codebook: Codebook, mutable: dict, include_reasoning: bool,
                         include_subcategory: bool, few_shot_block: str = "") -> str:
     """Fixed parts (template, codebook, output format) + mutable components
-    (examples, guidance). str.replace rather than str.format so braces inside the
+    (examples, clarification). str.replace rather than str.format so braces inside the
     inserted text are safe."""
     for key in MUTABLE_KEYS:
         if f"{{{key}}}" not in template:

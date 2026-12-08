@@ -87,21 +87,42 @@ evaluation and is run once.
 Counts are before download attrition; `python -m src.make_splits --report` shows how many
 videos per split and label are actually available.
 
-## Codebook and model output
+## Prompt design
 
-The prompt has a **fixed** part and a **mutable** part:
+The system prompt is assembled from a template with placeholders
+(`prompts/classify_video.md`); `build_system_prompt()` in `src/classify_video.py` fills
+them in. Each video is then sent as the user message with one short instruction.
 
-| part | file | content |
-|---|---|---|
-| fixed | `codebooks/douyin_label.yaml` | category definitions and subcategory definitions (from Appendix D) |
-| mutable | `prompts/mutable/douyin_label_v0.yaml` | `examples` (example titles by subcategory) and `guidance` (boundary rules between categories) |
+```
+role and task                      fixed     template
+## Codebook       {codebook}       fixed     codebooks/douyin_label.yaml (rendered)
+## Examples       {examples}       mutable   prompts/mutable/douyin_label_v0.yaml
+## Clarification  {clarification}  mutable   prompts/mutable/douyin_label_v0.yaml
+## Instructions   {label_list},    fixed     category names from the codebook;
+                  {output_instructions}      output format from the config switches
+```
 
-The fixed part operationalizes the categories and is never changed by prompt
-optimization; the mutable components may be revised by hand or by GEPA. Both files'
-contents enter the run_id. The prompt states that a video belongs to a category if it
-fits any one of that category's subcategories. Subcategory names match the `category` column, except that
-government announcements is split into Announcements, Policies, and Guidance on life
-(the three types of content Appendix D describes for this category).
+- **Fixed part** - the codebook: definitions of the 4 categories and their 13
+  subcategories, adapted from Appendix D. It operationalizes the categories and is never
+  changed by prompt optimization. The prompt states that a video belongs to a category if
+  it fits any one of that category's subcategories.
+- **Mutable part** - two components that may be revised by hand or by GEPA:
+  `examples` (example video titles, each tagged with its subcategory) and
+  `clarification` (boundary rules between categories; written for this project, not
+  from Appendix D). For GEPA, these two texts are the whole candidate
+  (`{"examples": ..., "clarification": ...}`); the fixed parts are added by our code
+  when a candidate is evaluated, so the optimizer cannot edit them.
+- The output is also constrained by a JSON schema passed to the API (allowed labels and
+  subcategories, field order), which is fixed.
+- The full text of every file involved enters the run_id, and each run saves the
+  assembled prompt in `<stem>.meta.json`. `python -m src.classify_video --dry-run` prints
+  the assembled prompt.
+
+Subcategory names match the `category` column, except that government announcements is
+split into Announcements, Policies, and Guidance on life (the three types of content
+Appendix D describes for this category).
+
+## Model output
 
 The classification target is the 4-category `label`. With `include_subcategory: true`
 (config), the model answers in this order: `reasoning` -> `subcategory` (the
@@ -116,8 +137,8 @@ the human subcategory in evaluation.
 config.yaml                 model, decoding, thinking, paths, concurrency
 codebooks/douyin_label.yaml codebook v2.0 (fixed): category + subcategory definitions,
                             adapted from Lu et al. (2025) Appendix D
-prompts/mutable/            mutable prompt components: examples, guidance
-prompts/classify_video.md   task instructions; {codebook}, {examples}, {guidance} etc.
+prompts/mutable/            mutable prompt components: examples, clarification
+prompts/classify_video.md   prompt template; {codebook}, {examples}, {clarification} etc.
                             are filled in by code
 data/
   raw.csv                   human-coded dataset (see "Data")

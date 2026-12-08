@@ -5,15 +5,15 @@
 # are never edited by the optimizer.
 #
 # Each top-level key is one component inserted into the prompt template:
-#   examples  -> "## Examples" section    ({examples} in the template)
-#   guidance  -> "## Coding guidance"     ({guidance} in the template)
+#   examples      -> "## Examples" section       ({examples} in the template)
+#   clarification -> "## Clarification" section  ({clarification} in the template)
 #
 # Initial version (v0):
 #   examples: titles quoted from Lu et al. (2025) Appendix D, assigned to subcategories
 #             as there; the Government routines title is from this dataset (its video is
 #             in splits.force_train). Any title of a video in the dataset must be in train.
-#   guidance: boundary rules written for this project (not from Appendix D), moved
-#             here unchanged from the codebook's former negative_clarifications.
+#   clarification: boundary rules written for this project (not from Appendix D),
+#             moved here unchanged from the codebook's former negative_clarifications.
 
 examples: |
   Example video titles, by subcategory:
@@ -32,7 +32,7 @@ examples: |
   - Local advertising: 丹城小时候的味道 (The taste of childhood in Dancheng - local street food)
   - Negative sensational: 鹿邑一门店发生火灾致5人死亡 (Store fire in Luyi kills five)
 
-guidance: |
+clarification: |
   Boundaries between categories:
   Not party-line propaganda:
   - Local officials, police, or firefighters helping individual citizens belong to moral society, not party-line propaganda.

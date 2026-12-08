@@ -32,7 +32,7 @@ splits:
 
 classify_video:
   codebook: codebooks/douyin_label.yaml        # fixed: category + subcategory definitions
-  mutable_prompt: prompts/mutable/douyin_label_v0.yaml  # editable: examples + guidance
+  mutable_prompt: prompts/mutable/douyin_label_v0.yaml  # editable: examples + clarification
   prompt_template: prompts/classify_video.md
   output_dir: outputs/classify_video
   include_reasoning: true      # model writes a brief `reasoning` first

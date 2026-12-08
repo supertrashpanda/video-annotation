@@ -8,9 +8,9 @@ You are an expert content analyst coding short videos for a political science re
 
 {examples}
 
-## Coding guidance
+## Clarification
 
-{guidance}
+{clarification}
 
 ## Instructions
 
