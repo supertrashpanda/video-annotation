@@ -89,10 +89,17 @@ videos per split and label are actually available.
 
 ## Codebook and model output
 
-`codebooks/douyin_label.yaml` defines the 4 categories. Each category has a definition,
-its **subcategories** (name, definition, and example video titles), and what it does not
-include. The prompt states that a video belongs to a category if it fits any one of that
-category's subcategories. Subcategory names match the `category` column, except that
+The prompt has a **fixed** part and a **mutable** part:
+
+| part | file | content |
+|---|---|---|
+| fixed | `codebooks/douyin_label.yaml` | category definitions and subcategory definitions (from Appendix D) |
+| mutable | `prompts/mutable/douyin_label_v0.yaml` | `examples` (example titles by subcategory) and `guidance` (boundary rules between categories) |
+
+The fixed part operationalizes the categories and is never changed by prompt
+optimization; the mutable components may be revised by hand or by GEPA. Both files'
+contents enter the run_id. The prompt states that a video belongs to a category if it
+fits any one of that category's subcategories. Subcategory names match the `category` column, except that
 government announcements is split into Announcements, Policies, and Guidance on life
 (the three types of content Appendix D describes for this category).
 
@@ -107,9 +114,11 @@ the human subcategory in evaluation.
 
 ```
 config.yaml                 model, decoding, thinking, paths, concurrency
-codebooks/douyin_label.yaml codebook v1.3, adapted from Lu et al. (2025) Appendix D
-                            (builds on Halterman & Keith 2026; explicit subcategories)
-prompts/classify_video.md   task instructions; {codebook} etc. are filled in by code
+codebooks/douyin_label.yaml codebook v2.0 (fixed): category + subcategory definitions,
+                            adapted from Lu et al. (2025) Appendix D
+prompts/mutable/            mutable prompt components: examples, guidance
+prompts/classify_video.md   task instructions; {codebook}, {examples}, {guidance} etc.
+                            are filled in by code
 data/
   raw.csv                   human-coded dataset (see "Data")
   splits/                   fixed train/dev/test ids, splits.csv, split_summary.csv

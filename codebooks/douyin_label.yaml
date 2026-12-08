@@ -2,22 +2,21 @@
 #
 # Source: Lu, Pan, Xu & Xu (2025), "Decentralized Propaganda in the Era of Digital
 # Media", AJPS, Supporting Information Appendix D ("Video Categories").
-# Definitions are paraphrased from Appendix D; example titles are quoted from it,
-# except where noted below.
+# This file holds the FIXED part of the prompt: category and subcategory
+# definitions, paraphrased from Appendix D. It is never edited by the optimizer.
+# Example titles and boundary rules (negative clarifications) are mutable and live
+# in prompts/mutable/douyin_label_v0.yaml.
 #
-# Content NOT from Appendix D (added for this project; revise or remove as needed):
-#   - all `negative_clarifications`
-#   - the specific wrongdoer examples in "Punishment for immorality"
-#   - the Government routines example title (正宁县...), taken from this dataset
+# Content NOT from Appendix D: the specific wrongdoer examples in the definition of
+# "Punishment for immorality".
 # The original scheme has 6 categories; this dataset uses 4 of them (no
 # Nationalism, no Other), so those two are not defined here.
 #
-# Structure builds on Halterman & Keith (2026), "Codebook LLMs": definition,
-# negative clarifications (excluded), positive and negative examples. In place of
-# free-text clarifications, each category lists its subcategories explicitly
-# (`subcategories`: name, definition, example titles); a video belongs to a category
-# if it fits any one of its subcategories. Empty fields are skipped when the prompt is
-# rendered. Category `name`s must match the data's label column.
+# Structure builds on Halterman & Keith (2026), "Codebook LLMs" (definitions,
+# clarifications, negative clarifications, examples); here the clarifications are
+# explicit subcategories (name + definition), and negative clarifications and
+# examples are kept in the mutable file. A video belongs to a category if it fits
+# any one of its subcategories. Category `name`s must match the data's label column.
 #
 # Subcategory names match the data's `category` column, except for government
 # announcements: the data has one subcategory ("Announcements/policies/guidance on
@@ -25,8 +24,7 @@
 # Guidance on life) following the three types of content described in Appendix D.
 # The model's subcategory is used only as a justification and is not compared with
 # the human subcategory, so this split does not affect evaluation.
-#
-# Example titles are assigned to subcategories as in Appendix D.
+
 #
 # Mapping from the original subcategories (`category` column) to labels, following
 # Appendix D. Videos coded as Nationalism (In/out-group Nationalism, Mega
@@ -41,7 +39,7 @@
 #   entertainment:            Entertainment, Local advertising, Negative sensational
 
 name: douyin_label
-version_note: "v1.3 - announcements split into 3 subcategories; examples attached to subcategories; not yet validated on dev set"
+version_note: "v2.0 - fixed definitions only; examples and boundary rules moved to prompts/mutable/; not yet validated on dev set"
 
 task_description: >-
   The videos were posted on Douyin (the Chinese version of TikTok) by accounts
@@ -59,25 +57,12 @@ labels:
     subcategories:
       - name: Party-line ideology
         definition: "CCP or central-government ideology, e.g. Marxism, socialism, revolutionary culture, Core Socialist Values, Party history education - including ideology presented in a soft, emotional style."
-        examples:
-          - "大学教师讲党史：讲到动情之处，她潸然泪下 (A university teacher teaching Party history bursts into tears)"
       - name: National leaders
         definition: "central-level CCP leaders (e.g. Xi Jinping) and their speeches, meetings, and activities."
-        examples:
-          - "习近平向中国人民警察队伍授旗并致训词 (Xi Jinping confers a flag on China's police force and gives a speech)"
       - name: Performance legitimacy
         definition: "macroeconomic performance and development such as GDP growth, investment figures, poverty alleviation, rural revitalization, and construction projects at the central and local levels."
-        examples:
-          - "同比增长16.8%！8月份，完成交通固定资产投资3298亿元 (16.8% year-on-year growth in transport fixed-asset investment)"
       - name: Government routines
         definition: "government meetings and routine activities."
-        examples:
-          - "正宁县第十七届人民代表大会第五次会议主席团第一次会议 (First presidium meeting of the 5th session of the 17th Zhengning County People's Congress)"
-    negative_clarifications:
-      - "Local officials, police, or firefighters helping individual citizens belong to moral society, not party-line propaganda."
-      - "Practical notices and policy information relevant to people's daily lives belong to government announcements."
-    positive_examples: []
-    negative_examples: []
 
   - name: moral society
     definition: >-
@@ -88,21 +73,10 @@ labels:
     subcategories:
       - name: Morality of officials
         definition: "officials and security personnel - government officials, police, firefighters, soldiers, or medical workers helping people or society, or showing competence and kindness (e.g. police solving a major case, comforting a citizen)."
-        examples:
-          - "中山警方破获大案，涉案金额2亿！ (Zhongshan police crack a 200-million-yuan case)"
-          - "漫天冰雹下，警察蜀黍的怀抱好温暖 (Under the hailstorm, the policeman's hug is so warm)"
       - name: Morality of ordinary people
         definition: "ordinary people following social, professional ethics, family, or personal virtues, such as everyday heroism and kindness between citizens."
-        examples:
-          - "14岁少年捐髓救父！ (14-year-old boy donates bone marrow to save his father)"
-          - "致敬！公交司机突发心梗，昏迷前全力停车！ (Bus driver has a heart attack but stops the bus before losing consciousness)"
       - name: Punishment for immorality
         definition: "wrongdoers (e.g. fraudsters, drunk drivers, people who harm others) being caught, punished, or publicly corrected."
-    negative_clarifications:
-      - "Accidents, disasters, or crimes presented as shocking news without a focus on virtuous behavior or punishment belong to entertainment (Negative sensational)."
-      - "Central-level leaders or Party ideology belong to party-line propaganda."
-    positive_examples: []
-    negative_examples: []
 
   - name: government announcements
     definition: >-
@@ -112,21 +86,10 @@ labels:
     subcategories:
       - name: Announcements
         definition: "Notices about government actions with broad impact (e.g. scheduled power cuts)."
-        examples:
-          - "注意！宣威这些地方即将停电！请互相转告 (Notice: power cuts coming to these places in Xuanwei)"
       - name: Policies
         definition: "Content publicizing beneficial local policies (e.g. pension increases)."
-        examples:
-          - "退休人员基本养老金涨4.5%！ (Basic pensions for retirees rise by 4.5%)"
       - name: Guidance on life
         definition: "Knowledge and general advice for everyday life (e.g. whether a common food additive is harmful)."
-        examples:
-          - "经常食用味精会对身体有害吗？ (Is regular consumption of MSG harmful?)"
-    negative_clarifications:
-      - "Economic performance, development achievements, and government meetings or routine activities belong to party-line propaganda."
-      - "Stories about specific people behaving virtuously belong to moral society, even if posted by a government account."
-    positive_examples: []
-    negative_examples: []
 
   - name: entertainment
     definition: >-
@@ -136,17 +99,7 @@ labels:
     subcategories:
       - name: Entertainment
         definition: "funny, cute, or surprising scenes, performances, skits, animals, etc."
-        examples:
-          - "河北大爷公园蹦迪舞姿 (An old man's disco dance in a Hebei park)"
       - name: Local advertising
         definition: "promoting local sights, foods, resources, or other local claims to fame."
-        examples:
-          - "丹城小时候的味道 (The taste of childhood in Dancheng - local street food)"
       - name: Negative sensational
         definition: "accidents, disasters, deaths, or other negative news that are appealing or threatening."
-        examples:
-          - "鹿邑一门店发生火灾致5人死亡 (Store fire in Luyi kills five)"
-    negative_clarifications:
-      - "If a negative event is framed around heroic rescuers or the punishment of wrongdoers, code moral society."
-    positive_examples: []
-    negative_examples: []

@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import argparse
 import json
+
+import yaml
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from google.genai import types
@@ -29,6 +31,7 @@ from src.common import (append_jsonl, load_config, load_dataset, log_failure, no
                         read_jsonl, resolve, select_rows, short_hash, video_path)
 
 TASK = "classify_video"
+MUTABLE_KEYS = ("examples", "guidance")  # prompt components that may be edited / optimized
 USER_MESSAGE = "Watch this video and classify it according to the codebook."
 
 
@@ -51,11 +54,18 @@ def output_instructions(include_reasoning: bool, include_subcategory: bool) -> s
     return "\n".join(lines)
 
 
-def build_system_prompt(template: str, codebook: Codebook, include_reasoning: bool,
+def build_system_prompt(template: str, codebook: Codebook, mutable: dict, include_reasoning: bool,
                         include_subcategory: bool, few_shot_block: str = "") -> str:
-    # str.replace rather than str.format so braces inside the codebook text are safe
-    return (template
-            .replace("{codebook}", codebook.render())
+    """Fixed parts (template, codebook, output format) + mutable components
+    (examples, guidance). str.replace rather than str.format so braces inside the
+    inserted text are safe."""
+    for key in MUTABLE_KEYS:
+        if f"{{{key}}}" not in template:
+            raise ValueError(f"Prompt template has no {{{key}}} placeholder.")
+    out = template.replace("{codebook}", codebook.render())
+    for key in MUTABLE_KEYS:
+        out = out.replace(f"{{{key}}}", (mutable.get(key) or "").strip() or "(none)")
+    return (out
             .replace("{label_list}", ", ".join(f'"{n}"' for n in codebook.label_names))
             .replace("{output_instructions}", output_instructions(include_reasoning, include_subcategory))
             .replace("{few_shot_block}", few_shot_block)  # few-shot: not implemented yet
@@ -97,6 +107,23 @@ def parse_response(resp, codebook: Codebook, include_reasoning: bool,
         # An inconsistent pair is recorded, not treated as a failure.
         out.update(subcategory=sub, subcategory_consistent=codebook.parent_of[sub] == label)
     return out
+
+
+def load_mutable(path, codebook: Codebook) -> dict:
+    """Load the mutable prompt components and warn about example lines that name a
+    subcategory not in the codebook."""
+    data = yaml.safe_load(resolve(path).read_text(encoding="utf-8")) or {}
+    unknown_keys = set(data) - set(MUTABLE_KEYS)
+    if unknown_keys:
+        raise ValueError(f"Unknown keys in {path}: {sorted(unknown_keys)}; expected {MUTABLE_KEYS}")
+    subs = set(codebook.subcategory_names)
+    for line in (data.get("examples") or "").splitlines():
+        line = line.strip()
+        if line.startswith("- ") and ":" in line:
+            name = line[2:].split(":", 1)[0].strip()
+            if name not in subs:
+                print(f"Warning: example refers to unknown subcategory {name!r}: {line[:80]}")
+    return {k: data.get(k) or "" for k in MUTABLE_KEYS}
 
 
 # ───────────────────────── main ─────────────────────────
@@ -163,7 +190,10 @@ def main():
               f"the model will only see the category names.")
 
     template = resolve(tcfg["prompt_template"]).read_text(encoding="utf-8")
-    system_prompt = build_system_prompt(template, codebook, include_reasoning, include_subcategory)
+    mutable_path = tcfg.get("mutable_prompt")
+    mutable = load_mutable(mutable_path, codebook) if mutable_path else {}
+    system_prompt = build_system_prompt(template, codebook, mutable, include_reasoning,
+                                        include_subcategory)
 
     # Everything that affects model output goes into the run signature.
     settings = {
@@ -179,6 +209,8 @@ def main():
         "prompt_hash": short_hash(system_prompt + "\n\n" + USER_MESSAGE),
         "codebook": codebook.name,
         "codebook_hash": codebook.hash,
+        "mutable_prompt": str(mutable_path) if mutable_path else None,
+        "mutable_hash": short_hash(mutable) if mutable else None,
     }
     run_id = short_hash(settings)
     run_info = {"run_id": run_id, **{k: v for k, v in settings.items() if k != "task"}}
