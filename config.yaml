@@ -34,7 +34,9 @@ classify_video:
   codebook: codebooks/douyin_label.yaml
   prompt_template: prompts/classify_video.md
   output_dir: outputs/classify_video
-  include_reasoning: true      # true -> {"reasoning", "label"}; false -> {"label"} only
+  include_reasoning: true      # model writes a brief `reasoning` first
+  include_subcategory: true    # model names the subcategory it relies on before the `label`
+                               # (only used if the codebook defines subcategories)
   workers: 4                   # concurrent requests; lower this if you hit rate limits
 
 gemini:

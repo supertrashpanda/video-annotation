@@ -87,12 +87,26 @@ evaluation and is run once.
 Counts are before download attrition; `python -m src.make_splits --report` shows how many
 videos per split and label are actually available.
 
+## Codebook and model output
+
+`codebooks/douyin_label.yaml` defines the 4 categories. Each category has a definition,
+its **subcategories** (name + definition; names match the `category` column), what it
+does not include, and example video titles. The prompt states that a video belongs to a
+category if it fits any one of that category's subcategories.
+
+The classification target is the 4-category `label`. With `include_subcategory: true`
+(config), the model answers in this order: `reasoning` -> `subcategory` (the
+subcategory it relies on, one of 11) -> `label`. The subcategory is a structured
+justification: it is recorded, and checked for consistency with the label (an
+inconsistent pair is flagged, not treated as a failure), but it is **not** compared with
+the human subcategory in evaluation.
+
 ## Layout
 
 ```
 config.yaml                 model, decoding, thinking, paths, concurrency
-codebooks/douyin_label.yaml codebook v1, adapted from Lu et al. (2025) Appendix D
-                            (Halterman & Keith 2026 structure)
+codebooks/douyin_label.yaml codebook v1.2, adapted from Lu et al. (2025) Appendix D
+                            (builds on Halterman & Keith 2026; explicit subcategories)
 prompts/classify_video.md   task instructions; {codebook} etc. are filled in by code
 data/
   raw.csv                   human-coded dataset (see "Data")
@@ -111,14 +125,15 @@ outputs/classify_video/     <codebook>_<model>_<run_id>.jsonl (+ .meta.json, _fa
 ## Runs and reproducibility
 
 `run_id` is a hash of everything that affects model output: model, temperature, seed,
-thinking settings, media resolution, reasoning on/off, the full rendered prompt, and the
+thinking settings, media resolution, reasoning and subcategory on/off, the full rendered prompt, and the
 codebook file. Re-running with identical settings resumes the same output file and only
 processes unfinished videos. Changing any of them (e.g. editing the codebook during
 development) automatically starts a new run file, so earlier results are never mixed in.
 Each run also saves `<stem>.meta.json` with the exact prompt and settings.
 
-Each output record contains the prediction, optional reasoning, the human label (and
-`category`, `desc`), token counts (prompt / output / thinking) for cost reporting, the
+Each output record contains the predicted label, the predicted subcategory and whether
+it is consistent with the label (`pred_subcategory`, `subcategory_consistent`), optional
+reasoning, the human label (and `category`, `desc`), token counts (prompt / output / thinking) for cost reporting, the
 finish reason, and the run settings.
 
 ## Not yet implemented
