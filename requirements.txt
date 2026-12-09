@@ -1,4 +1,7 @@
-google-genai>=1.30
+# Requires Python >= 3.10 (3.11+ recommended).
+# google-genai >= 1.51 is needed for ThinkingConfig(thinking_level=...); those
+# releases require Python >= 3.10, and the latest require >= 3.11.
+google-genai>=1.51
 pandas>=2.0
 requests>=2.31
 pyyaml>=6.0

@@ -6,8 +6,11 @@ pipeline** (`classify_video`) with Gemini, zero-shot.
 
 ## Setup (macOS)
 
+Requires **Python 3.11 or later**. The thinking setting (`thinking_level`) needs
+google-genai >= 1.51, which does not install on Python 3.9.
+
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
+conda create -n va python=3.11 -y && conda activate va   # or: python3.11 -m venv .venv
 pip install -r requirements.txt
 export GEMINI_API_KEY="..."          # never commit the key
 ```
