@@ -4,6 +4,14 @@ You are an expert content analyst coding short videos for a political science re
 
 {codebook}
 
+## Examples
+
+{examples}
+
+## Clarifications
+
+{clarifications}
+
 ## Instructions
 
 - Base your decision on what is shown and said in the video itself: visuals, audio, speech, and on-screen text.

@@ -6,8 +6,11 @@ pipeline** (`classify_video`) with Gemini, zero-shot.
 
 ## Setup (macOS)
 
+Requires **Python 3.11 or later**. The thinking setting (`thinking_level`) needs
+google-genai >= 1.51, which does not install on Python 3.9.
+
 ```bash
-python3 -m venv .venv && source .venv/bin/activate
+conda create -n va python=3.11 -y && conda activate va   # or: python3.11 -m venv .venv
 pip install -r requirements.txt
 export GEMINI_API_KEY="..."          # never commit the key
 ```
@@ -87,13 +90,59 @@ evaluation and is run once.
 Counts are before download attrition; `python -m src.make_splits --report` shows how many
 videos per split and label are actually available.
 
+## Prompt design
+
+The system prompt is assembled from a template with placeholders
+(`prompts/classify_video.md`); `build_system_prompt()` in `src/classify_video.py` fills
+them in. Each video is then sent as the user message with one short instruction.
+
+```
+role and task                        fixed     template
+## Codebook        {codebook}        fixed     codebooks/douyin_label.yaml (rendered)
+## Examples        {examples}        mutable   prompts/mutable/douyin_label_v0.yaml
+## Clarifications  {clarifications}  mutable   prompts/mutable/douyin_label_v0.yaml
+## Instructions    {label_list},     fixed     category names from the codebook;
+                    {output_instructions}      output format from the config switches
+```
+
+- **Fixed part** - the codebook: definitions of the 4 categories and their 13
+  subcategories, adapted from Appendix D. It operationalizes the categories and is never
+  changed by prompt optimization. The prompt states that a video belongs to a category if
+  it fits any one of that category's subcategories.
+- **Mutable part** - two components that may be revised by hand or by GEPA:
+  `examples` (example video titles, each tagged with its subcategory) and
+  `clarifications` (boundary rules between categories; written for this project, not
+  from Appendix D). For GEPA, these two texts are the whole candidate
+  (`{"examples": ..., "clarifications": ...}`); the fixed parts are added by our code
+  when a candidate is evaluated, so the optimizer cannot edit them.
+- The output is also constrained by a JSON schema passed to the API (allowed labels and
+  subcategories, field order), which is fixed.
+- The full text of every file involved enters the run_id, and each run saves the
+  assembled prompt in `<stem>.meta.json`. `python -m src.classify_video --dry-run` prints
+  the assembled prompt.
+
+Subcategory names match the `category` column, except that government announcements is
+split into Announcements, Policies, and Guidance on life (the three types of content
+Appendix D describes for this category).
+
+## Model output
+
+The classification target is the 4-category `label`. With `include_subcategory: true`
+(config), the model answers in this order: `reasoning` -> `subcategory` (the
+subcategory it relies on, one of 13) -> `label`. The subcategory is a structured
+justification: it is recorded, and checked for consistency with the label (an
+inconsistent pair is flagged, not treated as a failure), but it is **not** compared with
+the human subcategory in evaluation.
+
 ## Layout
 
 ```
 config.yaml                 model, decoding, thinking, paths, concurrency
-codebooks/douyin_label.yaml codebook v1, adapted from Lu et al. (2025) Appendix D
-                            (Halterman & Keith 2026 structure)
-prompts/classify_video.md   task instructions; {codebook} etc. are filled in by code
+codebooks/douyin_label.yaml codebook v2.0 (fixed): category + subcategory definitions,
+                            adapted from Lu et al. (2025) Appendix D
+prompts/mutable/            mutable prompt components: examples, clarifications
+prompts/classify_video.md   prompt template; {codebook}, {examples}, {clarifications} etc.
+                            are filled in by code
 data/
   raw.csv                   human-coded dataset (see "Data")
   splits/                   fixed train/dev/test ids, splits.csv, split_summary.csv
@@ -111,14 +160,15 @@ outputs/classify_video/     <codebook>_<model>_<run_id>.jsonl (+ .meta.json, _fa
 ## Runs and reproducibility
 
 `run_id` is a hash of everything that affects model output: model, temperature, seed,
-thinking settings, media resolution, reasoning on/off, the full rendered prompt, and the
+thinking settings, media resolution, reasoning and subcategory on/off, the full rendered prompt, and the
 codebook file. Re-running with identical settings resumes the same output file and only
 processes unfinished videos. Changing any of them (e.g. editing the codebook during
 development) automatically starts a new run file, so earlier results are never mixed in.
 Each run also saves `<stem>.meta.json` with the exact prompt and settings.
 
-Each output record contains the prediction, optional reasoning, the human label (and
-`category`, `desc`), token counts (prompt / output / thinking) for cost reporting, the
+Each output record contains the predicted label, the predicted subcategory and whether
+it is consistent with the label (`pred_subcategory`, `subcategory_consistent`), optional
+reasoning, the human label (and `category`, `desc`), token counts (prompt / output / thinking) for cost reporting, the
 finish reason, and the run settings.
 
 ## Not yet implemented

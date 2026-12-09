@@ -3,6 +3,18 @@
 The same codebook is rendered for both the single-step (video) and the
 classify-text (description) prompts, so both pipelines see identical category
 definitions; only the surrounding task instructions differ.
+
+Codebook structure (YAML), per category (`labels` list):
+    name                     category name; must match the data's label column
+    definition               category definition
+    subcategories            list of {name, definition, examples}. A video
+                             belongs to a category if it fits any one of its
+                             subcategories. `examples` are example video titles
+                             for that subcategory.
+    clarifications           optional extra inclusion notes (not subcategories)
+    negative_clarifications  what does not belong to this category
+    positive_examples        example video titles not tied to a subcategory
+    negative_examples        titles of videos that do not belong here
 """
 from __future__ import annotations
 
@@ -13,11 +25,22 @@ import yaml
 
 from src.common import resolve, short_hash
 
+HIERARCHY_NOTE = ("Each category is defined by its subcategories. A video belongs to a "
+                  "category if it fits any one of that category's subcategories.")
+
+
+@dataclass
+class Subcategory:
+    name: str
+    definition: str = ""
+    examples: list[str] = field(default_factory=list)
+
 
 @dataclass
 class Label:
     name: str
     definition: str = ""
+    subcategories: list[Subcategory] = field(default_factory=list)
     clarifications: list[str] = field(default_factory=list)
     negative_clarifications: list[str] = field(default_factory=list)
     positive_examples: list[str] = field(default_factory=list)
@@ -37,6 +60,19 @@ class Codebook:
         return [l.name for l in self.labels]
 
     @property
+    def subcategory_names(self) -> list[str]:
+        return [s.name for l in self.labels for s in l.subcategories]
+
+    @property
+    def parent_of(self) -> dict[str, str]:
+        """Subcategory name -> category name."""
+        return {s.name: l.name for l in self.labels for s in l.subcategories}
+
+    @property
+    def has_subcategories(self) -> bool:
+        return any(l.subcategories for l in self.labels)
+
+    @property
     def hash(self) -> str:
         return short_hash(self.raw_text)
 
@@ -48,10 +84,21 @@ class Codebook:
         parts = []
         if self.task_description:
             parts.append(self.task_description.strip())
+        if self.has_subcategories:
+            parts.append(HIERARCHY_NOTE)
         for l in self.labels:
             block = [f"### {l.name}"]
             if l.definition.strip():
                 block.append(f"Definition: {l.definition.strip()}")
+            if l.subcategories:
+                block.append("Subcategories:")
+                for s in l.subcategories:
+                    block.append(f"- {s.name}: {s.definition.strip()}" if s.definition.strip()
+                                 else f"- {s.name}")
+                    examples = [e.strip() for e in s.examples if e and e.strip()]
+                    if examples:
+                        block.append("  Examples:")
+                        block.extend(f"  - {e}" for e in examples)
             _add_list(block, "Includes", l.clarifications)
             _add_list(block, "Does not include", l.negative_clarifications)
             _add_list(block, "Examples", l.positive_examples)
@@ -67,6 +114,19 @@ def _add_list(block: list[str], title: str, items: list[str]) -> None:
         block.extend(f"- {i}" for i in items)
 
 
+def _load_subcategories(items, label_name: str) -> list[Subcategory]:
+    subs = []
+    for s in items or []:
+        if not isinstance(s, dict) or "name" not in s:
+            raise ValueError(f"Subcategories of {label_name!r} must be mappings with a `name`.")
+        unknown = set(s) - {"name", "definition", "examples"}
+        if unknown:
+            raise ValueError(f"Unknown subcategory fields {unknown} in {label_name!r}")
+        subs.append(Subcategory(name=str(s["name"]).strip(), definition=s.get("definition") or "",
+                                examples=s.get("examples") or []))
+    return subs
+
+
 def load_codebook(path: str | Path) -> Codebook:
     p = resolve(path)
     raw = p.read_text(encoding="utf-8")
@@ -76,9 +136,11 @@ def load_codebook(path: str | Path) -> Codebook:
         unknown = set(item) - set(Label.__dataclass_fields__)
         if unknown:
             raise ValueError(f"Unknown codebook fields {unknown} in label {item.get('name')!r}")
+        name = str(item["name"]).strip()
         labels.append(Label(
-            name=str(item["name"]).strip(),
+            name=name,
             definition=item.get("definition") or "",
+            subcategories=_load_subcategories(item.get("subcategories"), name),
             clarifications=item.get("clarifications") or [],
             negative_clarifications=item.get("negative_clarifications") or [],
             positive_examples=item.get("positive_examples") or [],
@@ -87,6 +149,12 @@ def load_codebook(path: str | Path) -> Codebook:
     names = [l.name for l in labels]
     if len(set(names)) != len(names):
         raise ValueError(f"Duplicate label names in {p}: {names}")
+    subs = [s.name for l in labels for s in l.subcategories]
+    if len(set(subs)) != len(subs):
+        raise ValueError(f"Duplicate subcategory names in {p}: {subs}")
+    if subs and not all(l.subcategories for l in labels):
+        missing = [l.name for l in labels if not l.subcategories]
+        raise ValueError(f"Either every category has subcategories or none does; missing: {missing}")
     return Codebook(
         name=data.get("name", p.stem),
         task_description=data.get("task_description", "") or "",

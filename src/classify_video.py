@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import argparse
 import json
+
+import yaml
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from google.genai import types
@@ -29,39 +31,63 @@ from src.common import (append_jsonl, load_config, load_dataset, log_failure, no
                         read_jsonl, resolve, select_rows, short_hash, video_path)
 
 TASK = "classify_video"
+MUTABLE_KEYS = ("examples", "clarifications")  # prompt components that may be edited / optimized
 USER_MESSAGE = "Watch this video and classify it according to the codebook."
 
 
 # ───────────────────────── prompt ─────────────────────────
-def output_instructions(include_reasoning: bool) -> str:
+def output_instructions(include_reasoning: bool, include_subcategory: bool) -> str:
+    fields = (["reasoning"] if include_reasoning else []) + \
+             (["subcategory"] if include_subcategory else []) + ["label"]
+    lines = ["- Respond in JSON with these fields, in this order: "
+             + ", ".join(f"`{f}`" for f in fields) + "."]
     if include_reasoning:
-        return ("- Respond in JSON. First give a brief `reasoning` (2-4 sentences) explaining "
-                "which codebook criteria the video meets, then give the `label`.")
-    return "- Respond in JSON with only the `label` field."
+        what = ("which subcategory definition the video fits and why" if include_subcategory
+                else "which codebook criteria the video meets")
+        lines.append(f"  - `reasoning`: a brief explanation (2-4 sentences) of {what}.")
+    if include_subcategory:
+        lines.append("  - `subcategory`: the one subcategory whose definition the video fits best, "
+                     "spelled exactly as in the codebook.")
+        lines.append("  - `label`: the category that this subcategory belongs to.")
+    else:
+        lines.append("  - `label`: the category.")
+    return "\n".join(lines)
 
 
-def build_system_prompt(template: str, codebook: Codebook, include_reasoning: bool,
-                        few_shot_block: str = "") -> str:
-    # str.replace rather than str.format so braces inside the codebook text are safe
-    return (template
-            .replace("{codebook}", codebook.render())
+def build_system_prompt(template: str, codebook: Codebook, mutable: dict, include_reasoning: bool,
+                        include_subcategory: bool, few_shot_block: str = "") -> str:
+    """Fixed parts (template, codebook, output format) + mutable components
+    (examples, clarifications). str.replace rather than str.format so braces inside the
+    inserted text are safe."""
+    for key in MUTABLE_KEYS:
+        if f"{{{key}}}" not in template:
+            raise ValueError(f"Prompt template has no {{{key}}} placeholder.")
+    out = template.replace("{codebook}", codebook.render())
+    for key in MUTABLE_KEYS:
+        out = out.replace(f"{{{key}}}", (mutable.get(key) or "").strip() or "(none)")
+    return (out
             .replace("{label_list}", ", ".join(f'"{n}"' for n in codebook.label_names))
-            .replace("{output_instructions}", output_instructions(include_reasoning))
+            .replace("{output_instructions}", output_instructions(include_reasoning, include_subcategory))
             .replace("{few_shot_block}", few_shot_block)  # few-shot: not implemented yet
             .strip())
 
 
-def response_schema(labels: list[str], include_reasoning: bool) -> types.Schema:
-    props = {"label": types.Schema(type=types.Type.STRING, enum=labels)}
+def response_schema(codebook: Codebook, include_reasoning: bool,
+                    include_subcategory: bool) -> types.Schema:
+    props = {"label": types.Schema(type=types.Type.STRING, enum=codebook.label_names)}
     order = ["label"]
+    if include_subcategory:
+        props["subcategory"] = types.Schema(type=types.Type.STRING, enum=codebook.subcategory_names)
+        order = ["subcategory"] + order
     if include_reasoning:
         props["reasoning"] = types.Schema(type=types.Type.STRING)
-        order = ["reasoning", "label"]  # reasoning is generated before the label
+        order = ["reasoning"] + order  # generated in this order: reasoning -> subcategory -> label
     return types.Schema(type=types.Type.OBJECT, properties=props, required=order,
                         property_ordering=order)
 
 
-def parse_response(resp, labels: list[str], include_reasoning: bool) -> dict:
+def parse_response(resp, codebook: Codebook, include_reasoning: bool,
+                   include_subcategory: bool) -> dict:
     text = resp.text
     if not text:
         raise RuntimeError(f"empty response (finish_reason={gu.finish_reason(resp)})")
@@ -70,14 +96,39 @@ def parse_response(resp, labels: list[str], include_reasoning: bool) -> dict:
     except json.JSONDecodeError:
         raise RuntimeError(f"response is not valid JSON: {text[:200]!r}")
     label = str(data.get("label", "")).strip()
-    if label not in labels:
+    if label not in codebook.label_names:
         raise RuntimeError(f"label {label!r} is not in the codebook")
-    return {"label": label, "reasoning": data.get("reasoning") if include_reasoning else None}
+    out = {"label": label, "reasoning": data.get("reasoning") if include_reasoning else None,
+           "subcategory": None, "subcategory_consistent": None}
+    if include_subcategory:
+        sub = str(data.get("subcategory", "")).strip()
+        if sub not in codebook.parent_of:
+            raise RuntimeError(f"subcategory {sub!r} is not in the codebook")
+        # An inconsistent pair is recorded, not treated as a failure.
+        out.update(subcategory=sub, subcategory_consistent=codebook.parent_of[sub] == label)
+    return out
+
+
+def load_mutable(path, codebook: Codebook) -> dict:
+    """Load the mutable prompt components and warn about example lines that name a
+    subcategory not in the codebook."""
+    data = yaml.safe_load(resolve(path).read_text(encoding="utf-8")) or {}
+    unknown_keys = set(data) - set(MUTABLE_KEYS)
+    if unknown_keys:
+        raise ValueError(f"Unknown keys in {path}: {sorted(unknown_keys)}; expected {MUTABLE_KEYS}")
+    subs = set(codebook.subcategory_names)
+    for line in (data.get("examples") or "").splitlines():
+        line = line.strip()
+        if line.startswith("- ") and ":" in line:
+            name = line[2:].split(":", 1)[0].strip()
+            if name not in subs:
+                print(f"Warning: example refers to unknown subcategory {name!r}: {line[:80]}")
+    return {k: data.get(k) or "" for k in MUTABLE_KEYS}
 
 
 # ───────────────────────── main ─────────────────────────
-def classify_one(row, cfg, client, model, gen_config, labels, include_reasoning, run_info,
-                 out_path, failed_log) -> bool:
+def classify_one(row, cfg, client, model, gen_config, codebook, include_reasoning,
+                 include_subcategory, run_info, out_path, failed_log) -> bool:
     vid = row["vid"]
     path = video_path(cfg, vid)
     gcfg = cfg["gemini"]
@@ -85,7 +136,7 @@ def classify_one(row, cfg, client, model, gen_config, labels, include_reasoning,
         with gu.video_part(client, path, gcfg.get("inline_limit_mb", 18)) as vpart:
             resp = gu.generate(client, model, [vpart, USER_MESSAGE], gen_config,
                                gcfg.get("max_retries", 5))
-        pred = parse_response(resp, labels, include_reasoning)
+        pred = parse_response(resp, codebook, include_reasoning, include_subcategory)
     except Exception as e:
         print(f"FAIL {vid}: {str(e)[:200]}")
         log_failure(failed_log, vid, TASK, e)
@@ -96,6 +147,8 @@ def classify_one(row, cfg, client, model, gen_config, labels, include_reasoning,
         "vid": vid,
         "video_id": row.get("video_id"),
         "pred_label": pred["label"],
+        "pred_subcategory": pred["subcategory"],
+        "subcategory_consistent": pred["subcategory_consistent"],
         "reasoning": pred["reasoning"],
         "human_label": row.get(label_col),
         **{c: row.get(c) for c in cfg["data"].get("extra_cols", []) if c != label_col},
@@ -107,7 +160,9 @@ def classify_one(row, cfg, client, model, gen_config, labels, include_reasoning,
     }
     append_jsonl(out_path, record)
     mark = "✓" if pred["label"] == record["human_label"] else "·"
-    print(f"{mark} {vid}: {pred['label']}  (human: {record['human_label']})")
+    sub = f" [{pred['subcategory']}{'' if pred['subcategory_consistent'] in (True, None) else ' - INCONSISTENT'}]" \
+        if pred["subcategory"] else ""
+    print(f"{mark} {vid}: {pred['label']}{sub}  (human: {record['human_label']})")
     return True
 
 
@@ -126,12 +181,19 @@ def main():
 
     codebook = load_codebook(tcfg["codebook"])
     labels = codebook.label_names
+    include_subcategory = bool(tcfg.get("include_subcategory", True))
+    if include_subcategory and not codebook.has_subcategories:
+        print("Note: codebook has no subcategories; `include_subcategory` is ignored.")
+        include_subcategory = False
     if codebook.empty_definitions():
         print(f"Warning: codebook has no definitions for {codebook.empty_definitions()}; "
               f"the model will only see the category names.")
 
     template = resolve(tcfg["prompt_template"]).read_text(encoding="utf-8")
-    system_prompt = build_system_prompt(template, codebook, include_reasoning)
+    mutable_path = tcfg.get("mutable_prompt")
+    mutable = load_mutable(mutable_path, codebook) if mutable_path else {}
+    system_prompt = build_system_prompt(template, codebook, mutable, include_reasoning,
+                                        include_subcategory)
 
     # Everything that affects model output goes into the run signature.
     settings = {
@@ -142,10 +204,13 @@ def main():
         "thinking": gu.thinking_settings(gcfg),
         "media_resolution": gcfg.get("media_resolution"),
         "include_reasoning": include_reasoning,
+        "include_subcategory": include_subcategory,
         "shots": 0,
         "prompt_hash": short_hash(system_prompt + "\n\n" + USER_MESSAGE),
         "codebook": codebook.name,
         "codebook_hash": codebook.hash,
+        "mutable_prompt": str(mutable_path) if mutable_path else None,
+        "mutable_hash": short_hash(mutable) if mutable else None,
     }
     run_id = short_hash(settings)
     run_info = {"run_id": run_id, **{k: v for k, v in settings.items() if k != "task"}}
@@ -188,13 +253,14 @@ def main():
                                         indent=2, ensure_ascii=False), encoding="utf-8")
 
     client = gu.make_client()
-    gen_config = gu.build_generation_config(gcfg, system_prompt, response_schema(labels, include_reasoning))
+    gen_config = gu.build_generation_config(gcfg, system_prompt, response_schema(codebook, include_reasoning, include_subcategory))
 
     ok = 0
     rows = todo.to_dict("records")
     with ThreadPoolExecutor(max_workers=tcfg.get("workers", 4)) as pool:
-        futs = [pool.submit(classify_one, r, cfg, client, model, gen_config, labels,
-                            include_reasoning, run_info, out_path, failed_log) for r in rows]
+        futs = [pool.submit(classify_one, r, cfg, client, model, gen_config, codebook,
+                            include_reasoning, include_subcategory, run_info, out_path,
+                            failed_log) for r in rows]
         for i, f in enumerate(as_completed(futs), 1):
             ok += bool(f.result())
             if i % 50 == 0:
