@@ -91,9 +91,38 @@ same sets:
 codebook, prompts, and other design choices. **test** is held out until the final
 evaluation and is run once.
 
-Counts are before download attrition; `python -m src.make_splits --report` shows how many
-videos per split and label are actually available, and how many were removed (the server
-returned its placeholder file instead of the video).
+Counts above are before download attrition; `python -m src.make_splits --report` shows how
+many videos per split and label are actually available, and how many were removed (the
+server returned its placeholder file instead of the video).
+
+### Video availability (downloaded December 2026)
+
+Of the 1,590 sampled videos, **1,304 (82.0%) are usable**. The other 286 could not be
+obtained: 226 downloads failed (e.g. dead links), and for 60 the server returned a
+"video not available" placeholder instead of the video (moved to `data/videos/_unavailable/`).
+
+| label | sampled | usable | placeholder | usable % |
+|---|---|---|---|---|
+| moral society | 500 | 429 | 14 | 85.8 |
+| party-line propaganda | 500 | 412 | 20 | 82.4 |
+| entertainment | 500 | 399 | 22 | 79.8 |
+| government announcements | 90 | 64 | 4 | 71.1 |
+
+| split | sampled | usable | placeholder |
+|---|---|---|---|
+| train | 131 | 107 | 5 |
+| dev | 398 | 319 | 19 |
+| test | 1,061 | 878 | 36 |
+
+Usable videos in government announcements: train 4, dev 18, test 42.
+
+Attrition differs by label (4 labels x usable / not usable: chi-squared = 13.82, df = 3,
+p = 0.003). Government announcements loses more videos than the other labels (all splits,
+Fisher's exact test p = 0.010; test split p = 0.003), so results for this label may
+reflect a selected subset of the original sample. Placeholder files are spread evenly
+across labels (chi-squared = 2.03, p = 0.57); the difference comes from failed downloads.
+Unusable videos stay in the split files and are skipped by all scripts.
+Per-split, per-label counts: `data/splits/availability.csv`.
 
 ## Prompt design
 
