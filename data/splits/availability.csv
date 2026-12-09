@@ -1,0 +1,13 @@
+split,label,sampled,cached,cached_pct
+train,entertainment,42,36,85.7
+train,government announcements,5,4,80.0
+train,moral society,42,36,85.7
+train,party-line propaganda,42,36,85.7
+dev,entertainment,125,103,82.4
+dev,government announcements,23,19,82.6
+dev,moral society,125,109,87.2
+dev,party-line propaganda,125,107,85.6
+test,entertainment,333,282,84.7
+test,government announcements,62,45,72.6
+test,moral society,333,298,89.5
+test,party-line propaganda,333,289,86.8
