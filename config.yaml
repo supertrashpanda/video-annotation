@@ -11,6 +11,11 @@ download:
   ratio: 720p                  # preferred resolution; falls back to the original URL
   workers: 4
   max_video_mb: 500
+  # md5 of files Douyin serves in place of a deleted video (a "video not available"
+  # page encoded as a valid mp4). Such files are treated as failed downloads and
+  # moved to data/videos/_unavailable/ by `download_videos --check-cache`.
+  placeholder_md5:
+    - 459aefafc8c9beb3389c3402afe9a4b9
 
 splits:
   output_dir: data/splits      # writes train/dev/test_ids.txt and splits.csv

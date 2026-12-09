@@ -38,7 +38,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from src.common import load_config, load_dataset, now_iso, resolve, video_path
+from src.common import load_config, load_dataset, now_iso, resolve, unavailable_path, video_path
 
 SPLITS = ["train", "dev", "test"]
 
@@ -188,18 +188,23 @@ def main():
 
 
 def report(cfg: dict, out_dir, label_col: str) -> None:
-    """Count cached (usable) videos per split and label in the existing split files."""
+    """Count cached (usable) videos per split and label in the existing split files.
+    `removed` counts videos for which the server returned its placeholder file
+    (moved to data/videos/_unavailable/); they are not usable."""
     path = out_dir / "splits.csv"
     if not path.exists():
         raise SystemExit(f"{path} not found. Run `python -m src.make_splits` first.")
     s = pd.read_csv(path, dtype=str)
     s["cached"] = s["vid"].map(lambda v: video_path(cfg, v).exists())
-    tab = (s.groupby(["split", label_col])["cached"].agg(sampled="size", cached="sum")
+    s["removed"] = s["vid"].map(lambda v: unavailable_path(cfg, v).exists()) & ~s["cached"]
+    tab = (s.groupby(["split", label_col])
+             .agg(sampled=("cached", "size"), cached=("cached", "sum"), removed=("removed", "sum"))
              .reindex(SPLITS, level=0))
     tab["cached_pct"] = (100 * tab["cached"] / tab["sampled"]).round(1)
     print("Usable (cached) videos by split / label:")
     print(tab.to_string())
-    tot = s.groupby("split")["cached"].agg(sampled="size", cached="sum").reindex(SPLITS)
+    tot = (s.groupby("split").agg(sampled=("cached", "size"), cached=("cached", "sum"),
+                                  removed=("removed", "sum")).reindex(SPLITS))
     print("\nBy split:")
     print(tot.to_string())
     tab.reset_index().to_csv(out_dir / "availability.csv", index=False)

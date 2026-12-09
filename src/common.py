@@ -103,6 +103,26 @@ def video_path(cfg: dict, vid: str) -> Path:
     return resolve(cfg["data"]["video_dir"]) / f"{vid}.mp4"
 
 
+UNAVAILABLE_DIR = "_unavailable"   # subfolder of video_dir for placeholder files
+
+
+def unavailable_path(cfg: dict, vid: str) -> Path:
+    """Where a placeholder (deleted-video) file is kept after `--check-cache`."""
+    return resolve(cfg["data"]["video_dir"]) / UNAVAILABLE_DIR / f"{vid}.mp4"
+
+
+def file_md5(path: Path) -> str:
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def placeholder_hashes(cfg: dict) -> set:
+    return {h.lower() for h in (cfg.get("download", {}).get("placeholder_md5") or [])}
+
+
 def append_jsonl(path: Path, record: dict) -> None:
     """Thread-safe append of one JSON record."""
     with _write_lock, open(path, "a", encoding="utf-8") as f:

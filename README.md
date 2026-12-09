@@ -53,6 +53,10 @@ All commands are run from the repository root.
 
 # 2. Download only the sampled videos (re-run to retry failures; some will be gone)
 python -m src.download_videos --ids data/splits/all_ids.txt
+#    Deleted videos can come back as a valid mp4 showing "video not available".
+#    Files matching download.placeholder_md5 (config.yaml) are moved to
+#    data/videos/_unavailable/ and skipped; to clean a cache made before this check:
+python -m src.download_videos --check-cache
 python -m src.make_splits --report       # usable videos per split / label (attrition)
 
 # 3. Inspect the rendered prompt and run settings without calling the API
@@ -88,7 +92,8 @@ codebook, prompts, and other design choices. **test** is held out until the fina
 evaluation and is run once.
 
 Counts are before download attrition; `python -m src.make_splits --report` shows how many
-videos per split and label are actually available.
+videos per split and label are actually available, and how many were removed (the server
+returned its placeholder file instead of the video).
 
 ## Prompt design
 
