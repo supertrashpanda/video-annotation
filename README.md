@@ -65,7 +65,19 @@ python -m src.classify_video --dry-run
 # 4. Classify
 python -m src.classify_video --limit 20
 python -m src.classify_video --ids data/splits/dev_ids.txt
+
+# 5. Evaluate a run against the human labels (run file path or just its run_id)
+python -m src.evaluate <run_id> --ids data/splits/dev_ids.txt
 ```
+
+`src.evaluate` reports accuracy, per-label precision / recall / F1, macro-F1,
+Krippendorff's alpha (nominal; model and human label treated as two coders), the
+confusion matrix, subcategory–label consistency and token usage. Macro-F1 averages over
+the labels that have human examples among the evaluated videos; labels without any are
+listed and left out. Videos in `data/videos/_unavailable/` are excluded. Results are
+written to `outputs/evaluate/` (`_metrics.json`, `_confusion.csv`, `_errors.csv`; the
+errors file lists each misclassified video with its title, original subcategory and the
+model's reasoning).
 
 ## Splits
 
@@ -188,7 +200,9 @@ src/
   download_videos.py        local video cache: data/videos/{vid}.mp4
   make_splits.py            label-capped sampling + stratified train/dev/test split
   classify_video.py         single-step pipeline
+  evaluate.py               metrics for one run against the human labels
 outputs/classify_video/     <codebook>_<model>_<run_id>.jsonl (+ .meta.json, _failed.log)
+outputs/evaluate/           <run>[__<ids>]_metrics.json, _confusion.csv, _errors.csv
 ```
 
 ## Runs and reproducibility
@@ -208,4 +222,4 @@ finish reason, and the run settings.
 ## Not yet implemented
 
 few-shot prompting, `describe_video`, `classify_text`,
-open-weight models (Qwen-Omni, Qwen/Gemma text models), evaluation, ASR+OCR baseline.
+open-weight models (Gemma 4), confidence intervals in evaluation, ASR+OCR baseline.
