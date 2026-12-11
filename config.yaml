@@ -9,7 +9,7 @@ data:
 
 download:
   ratio: 720p                  # preferred resolution; falls back to the original URL
-  workers: 4
+  workers: 2
   max_video_mb: 500
   # md5 of files Douyin serves in place of a deleted video (a "video not available"
   # page encoded as a valid mp4). Such files are treated as failed downloads and
