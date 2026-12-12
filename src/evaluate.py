@@ -59,11 +59,15 @@ def label_order(run_file: Path, cfg: dict) -> list[str] | None:
     path = None
     if meta.exists():
         path = json.loads(meta.read_text(encoding="utf-8")).get("codebook_path")
-    path = path or cfg.get("classify_video", {}).get("codebook")
-    try:
-        return load_codebook(path).label_names if path else None
-    except Exception:
-        return None
+    # The run may have been made on another machine (e.g. ROAR), where the absolute
+    # codebook path does not exist here; fall back to the codebook in config.yaml.
+    for p in (path, cfg.get("classify_video", {}).get("codebook")):
+        try:
+            if p:
+                return load_codebook(p).label_names
+        except Exception:
+            continue
+    return None
 
 
 def load_run(run_file: Path, cfg: dict, ids_file: str | None) -> pd.DataFrame:

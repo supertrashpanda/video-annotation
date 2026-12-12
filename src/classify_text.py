@@ -30,8 +30,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from src.classify_video import load_mutable
-from src.codebook import Codebook, load_codebook
+from src.codebook import Codebook, load_codebook, load_mutable
 from src.common import (append_jsonl, load_config, log_failure, now_iso, read_jsonl, resolve,
                         select_rows, short_hash)
 from src.describe_video import task_model

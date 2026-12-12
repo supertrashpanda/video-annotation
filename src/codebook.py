@@ -25,6 +25,8 @@ import yaml
 
 from src.common import resolve, short_hash
 
+MUTABLE_KEYS = ("examples", "clarifications")  # prompt components that may be edited / optimized
+
 HIERARCHY_NOTE = ("Each category is defined by its subcategories. A video belongs to a "
                   "category if it fits any one of that category's subcategories.")
 
@@ -162,3 +164,20 @@ def load_codebook(path: str | Path) -> Codebook:
         path=p,
         raw_text=raw,
     )
+
+
+def load_mutable(path, codebook: Codebook) -> dict:
+    """Load the mutable prompt components and warn about example lines that name a
+    subcategory not in the codebook."""
+    data = yaml.safe_load(resolve(path).read_text(encoding="utf-8")) or {}
+    unknown_keys = set(data) - set(MUTABLE_KEYS)
+    if unknown_keys:
+        raise ValueError(f"Unknown keys in {path}: {sorted(unknown_keys)}; expected {MUTABLE_KEYS}")
+    subs = set(codebook.subcategory_names)
+    for line in (data.get("examples") or "").splitlines():
+        line = line.strip()
+        if line.startswith("- ") and ":" in line:
+            name = line[2:].split(":", 1)[0].strip()
+            if name not in subs:
+                print(f"Warning: example refers to unknown subcategory {name!r}: {line[:80]}")
+    return {k: data.get(k) or "" for k in MUTABLE_KEYS}

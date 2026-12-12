@@ -62,6 +62,13 @@ classify_text:                 # step 2: title + description -> category
   output_dir: outputs/classify_text
   workers: 8
 
+classify_text_open:            # step 2 with a local open-weight model (src.classify_text_open);
+                               # prompt, codebook and examples come from classify_text above
+  model_path: Qwen/Qwen3-8B    # local folder or Hugging Face id; --model-path overrides
+  dtype: bfloat16
+  enable_thinking: false       # Qwen3 chat-template switch; thinking is very slow on CPU
+  max_new_tokens: 1024
+
 gemini:
   model: gemini-3.5-flash
   temperature: 0.0             # greedy decoding

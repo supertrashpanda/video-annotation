@@ -26,12 +26,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from google.genai import types
 
 from src import gemini_utils as gu
-from src.codebook import Codebook, load_codebook
+from src.codebook import MUTABLE_KEYS, Codebook, load_codebook, load_mutable
 from src.common import (append_jsonl, load_config, load_dataset, log_failure, now_iso,
                         read_jsonl, resolve, select_rows, short_hash, video_path)
 
 TASK = "classify_video"
-MUTABLE_KEYS = ("examples", "clarifications")  # prompt components that may be edited / optimized
 USER_MESSAGE = "Watch this video and classify it according to the codebook."
 # With include_desc, the post title (the `desc` column) is sent before the instruction.
 TITLE_TEMPLATE = "Title posted with the video: {desc}\n\n"
@@ -130,23 +129,6 @@ def parse_response(resp, codebook: Codebook, include_reasoning: bool,
         # An inconsistent pair is recorded, not treated as a failure.
         out.update(subcategory=sub, subcategory_consistent=codebook.parent_of[sub] == label)
     return out
-
-
-def load_mutable(path, codebook: Codebook) -> dict:
-    """Load the mutable prompt components and warn about example lines that name a
-    subcategory not in the codebook."""
-    data = yaml.safe_load(resolve(path).read_text(encoding="utf-8")) or {}
-    unknown_keys = set(data) - set(MUTABLE_KEYS)
-    if unknown_keys:
-        raise ValueError(f"Unknown keys in {path}: {sorted(unknown_keys)}; expected {MUTABLE_KEYS}")
-    subs = set(codebook.subcategory_names)
-    for line in (data.get("examples") or "").splitlines():
-        line = line.strip()
-        if line.startswith("- ") and ":" in line:
-            name = line[2:].split(":", 1)[0].strip()
-            if name not in subs:
-                print(f"Warning: example refers to unknown subcategory {name!r}: {line[:80]}")
-    return {k: data.get(k) or "" for k in MUTABLE_KEYS}
 
 
 # ───────────────────────── main ─────────────────────────
