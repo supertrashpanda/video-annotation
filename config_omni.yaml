@@ -1,0 +1,11 @@
+# Settings for the local Qwen2.5-Omni backend (src/classify_video_omni.py).
+# Data, codebook, prompt template and the mutable prompt parts still come from config.yaml,
+# so Gemini and Omni runs use exactly the same prompt text.
+omni:
+  name: qwen2.5-omni-7b                              # used in output file names / run_id
+  model_path: /storage/work/ykl5847/Qwen2.5-Omni-7B  # local copy of Qwen/Qwen2.5-Omni-7B
+  attn_implementation: sdpa
+  max_new_tokens: 512
+  fps: 1                       # frames per second sampled from the video
+  max_pixels: 151200           # 360*420; limits visual tokens (3B ran out of memory without it)
+  use_audio_in_video: false    # true = also feed the audio track (more GPU memory)
