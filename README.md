@@ -203,6 +203,11 @@ codebooks/douyin_label.yaml codebook v2.0 (fixed): category + subcategory defini
 prompts/mutable/            mutable prompt components: examples, clarifications
 prompts/classify_video.md   prompt template; {codebook}, {examples}, {clarifications} etc.
                             are filled in by code
+prompts/describe_video.md   two-step pipeline, step 1: video -> text description
+                            (headings SPEECH / ON-SCREEN TEXT / PEOPLE / VISUALS / SOUND / SEQUENCE)
+prompts/classify_text.md    two-step pipeline, step 2: title + description -> per-category
+                            JSON (evidence, label 0/1); {codebook} and {examples} are filled
+                            from the same files as classify_video
 data/
   raw.csv                   human-coded dataset (see "Data")
   splits/                   fixed train/dev/test ids, splits.csv, split_summary.csv
