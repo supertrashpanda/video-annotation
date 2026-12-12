@@ -146,6 +146,6 @@ def read_jsonl(path: Path) -> list[dict]:
 
 
 def log_failure(path: Path, vid: str, stage: str, err) -> None:
-    msg = str(err).replace("\n", " ")[:500]
+    msg = str(err).replace("\n", " ")[:3000]
     with _write_lock, open(path, "a", encoding="utf-8") as f:
         f.write(f"{now_iso()}\t{vid}\t{stage}\t{msg}\n")

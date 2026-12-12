@@ -140,7 +140,21 @@ Per-split, per-label counts: `data/splits/availability.csv`.
 
 The system prompt is assembled from a template with placeholders
 (`prompts/classify_video.md`); `build_system_prompt()` in `src/classify_video.py` fills
-them in. Each video is then sent as the user message with one short instruction.
+them in. Each video is then sent as the user message, followed by its post title and
+one short instruction:
+
+```
+[video]
+Title posted with the video: <desc>
+
+Watch this video and classify it according to the codebook.
+```
+
+The post title (`desc`) is part of the input in every condition (`include_desc: true`);
+the system prompt says the decision is based on the video together with its title.
+Setting `include_desc: false` removes the title line and restores the video-only wording;
+it is meant only for an ablation. Runs without the title (e.g. the first pilot,
+run_id `f8083d9f`) keep their original run_id.
 
 ```
 role and task                        fixed     template
@@ -217,7 +231,8 @@ Each run also saves `<stem>.meta.json` with the exact prompt and settings.
 Each output record contains the predicted label, the predicted subcategory and whether
 it is consistent with the label (`pred_subcategory`, `subcategory_consistent`), optional
 reasoning, the human label (and `category`, `desc`), token counts (prompt / output / thinking) for cost reporting, the
-finish reason, and the run settings.
+finish reason, the model version reported by the API (`model_version`; a model alias can
+point to a newer version), and the run settings.
 
 ## Not yet implemented
 

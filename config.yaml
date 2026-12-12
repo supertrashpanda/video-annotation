@@ -5,6 +5,7 @@ data:
   encoding: utf-8              # file encoding; use gb18030 if the file was saved in GBK
   label_col: label             # human reference label (target of classification)
   extra_cols: [category, desc] # copied into output records for later analysis
+  desc_col: desc               # post title / caption, sent to the model as metadata
   video_dir: data/videos       # local cache written by src/download_videos.py
 
 download:
@@ -43,6 +44,8 @@ classify_video:
   include_reasoning: true      # model writes a brief `reasoning` first
   include_subcategory: true    # model names the subcategory it relies on before the `label`
                                # (only used if the codebook defines subcategories)
+  include_desc: true           # send the post title (data.desc_col) with the video; on in all
+                               # conditions by design - set false only for an ablation
   workers: 4                   # concurrent requests; lower this if you hit rate limits
 
 gemini:
