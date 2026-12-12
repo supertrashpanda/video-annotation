@@ -1,8 +1,9 @@
 # video-annotation
 
 Single-step vs. two-step (describe-then-classify) MLLM pipelines for codebook-based
-video classification. Currently implemented: video caching and the **single-step
-pipeline** (`classify_video`) with Gemini, zero-shot.
+video classification. Currently implemented: video caching, the **single-step
+pipeline** (`classify_video`) and the **two-step pipeline** (`describe_video` ->
+`classify_text`), both with Gemini, zero-shot.
 
 ## Setup (macOS)
 
@@ -78,6 +79,26 @@ listed and left out. Videos in `data/videos/_unavailable/` are excluded. Results
 written to `outputs/evaluate/` (`_metrics.json`, `_confusion.csv`, `_errors.csv`; the
 errors file lists each misclassified video with its title, original subcategory and the
 model's reasoning).
+
+### Two-step pipeline
+
+```bash
+# Step 1: video -> text description (video only; the title is not sent)
+python -m src.describe_video --ids data/splits/dev_ids.txt
+# Step 2: title + description -> category (pass the step-1 run_id it printed)
+python -m src.classify_text --descriptions <describe run_id> --ids data/splits/dev_ids.txt
+python -m src.evaluate <classify_text run_id> --ids data/splits/dev_ids.txt
+```
+
+Step 1 (`prompts/describe_video.md`) returns free text under the headings SPEECH,
+ON-SCREEN TEXT, PEOPLE, VISUALS, SOUND, SEQUENCE; a record missing any heading is kept
+and listed in `missing_headings`. Step 2 (`prompts/classify_text.md`) uses the same
+codebook and `examples` as the single-step prompt (not `clarifications`) and returns,
+for each category, `evidence` and `label` (0/1). A video belongs to exactly one
+category: with exactly one 1, `pred_label` is that category; with none it is `none`,
+with several `multiple` (field `n_positive`). Both count as errors in evaluation. The
+step-2 run_id includes the step-1 run_id, so each result is tied to its descriptions.
+Outputs: `outputs/describe_video/`, `outputs/classify_text/`.
 
 ## Splits
 
@@ -241,5 +262,5 @@ point to a newer version), and the run settings.
 
 ## Not yet implemented
 
-few-shot prompting, `describe_video`, `classify_text`,
+few-shot prompting, an open-weight version of the two-step pipeline,
 open-weight models (Gemma 4), confidence intervals in evaluation, ASR+OCR baseline.

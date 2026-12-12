@@ -48,6 +48,20 @@ classify_video:
                                # conditions by design - set false only for an ablation
   workers: 4                   # concurrent requests; lower this if you hit rate limits
 
+# Two-step pipeline. Both steps use the `gemini` settings below; a step may set its own
+# `model` to override gemini.model.
+describe_video:                # step 1: video -> text description
+  prompt_template: prompts/describe_video.md
+  output_dir: outputs/describe_video
+  workers: 4
+
+classify_text:                 # step 2: title + description -> category
+  codebook: codebooks/douyin_label.yaml        # same codebook as classify_video
+  mutable_prompt: prompts/mutable/douyin_label_v0.yaml  # only `examples` is used
+  prompt_template: prompts/classify_text.md
+  output_dir: outputs/classify_text
+  workers: 8
+
 gemini:
   model: gemini-3.5-flash
   temperature: 0.0             # greedy decoding

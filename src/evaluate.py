@@ -1,6 +1,7 @@
 """Evaluate a classification run against the human labels.
 
-Reads one run file written by src.classify_video (a .jsonl in outputs/classify_video/)
+Reads one run file written by src.classify_video or src.classify_text (a .jsonl in
+outputs/classify_video/ or outputs/classify_text/)
 and reports, for the videos in it:
   - accuracy
   - precision / recall / F1 per label, and macro-F1
@@ -155,7 +156,13 @@ def main():
 
     labels = label_order(run_file, cfg) or []
     extra = sorted((set(df.human_label) | set(df.pred_label)) - set(labels))
-    if extra:
+    # classify_text marks videos with no or several categories as "none" / "multiple";
+    # they stay in the denominator and count as errors.
+    special = [x for x in ("none", "multiple") if x in extra]
+    if special:
+        print(f"Note: {', '.join(f'{x}: {int((df.pred_label == x).sum())}' for x in special)} "
+              f"(classify_text: no / several categories marked 1; counted as errors)")
+    if set(extra) - set(special):
         print(f"Warning: labels not in the codebook: {extra}")
     labels = labels + extra
 
