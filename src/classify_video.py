@@ -33,6 +33,26 @@ from src.common import (append_jsonl, load_config, load_dataset, log_failure, no
 TASK = "classify_video"
 MUTABLE_KEYS = ("examples", "clarifications")  # prompt components that may be edited / optimized
 USER_MESSAGE = "Watch this video and classify it according to the codebook."
+# With include_desc, the post title (the `desc` column) is sent before the instruction.
+TITLE_TEMPLATE = "Title posted with the video: {desc}\n\n"
+
+
+def user_message(desc: str | None, include_desc: bool) -> str:
+    if not include_desc:
+        return USER_MESSAGE
+    desc = " ".join(str(desc or "").split()) or "(no title)"
+    return TITLE_TEMPLATE.replace("{desc}", desc) + USER_MESSAGE
+
+
+def input_wording(include_desc: bool) -> dict:
+    """Template wording that depends on whether the title is part of the input."""
+    if include_desc:
+        return {"{title_intro}": ", and read the title the account posted with it",
+                "{evidence}": "the video (visuals, audio, speech, and on-screen text) together with "
+                              "its title"}
+    return {"{title_intro}": "",
+            "{evidence}": "what is shown and said in the video itself: visuals, audio, speech, "
+                          "and on-screen text"}
 
 
 # ───────────────────────── prompt ─────────────────────────
@@ -55,7 +75,8 @@ def output_instructions(include_reasoning: bool, include_subcategory: bool) -> s
 
 
 def build_system_prompt(template: str, codebook: Codebook, mutable: dict, include_reasoning: bool,
-                        include_subcategory: bool, few_shot_block: str = "") -> str:
+                        include_subcategory: bool, include_desc: bool = True,
+                        few_shot_block: str = "") -> str:
     """Fixed parts (template, codebook, output format) + mutable components
     (examples, clarifications). str.replace rather than str.format so braces inside the
     inserted text are safe."""
@@ -63,6 +84,8 @@ def build_system_prompt(template: str, codebook: Codebook, mutable: dict, includ
         if f"{{{key}}}" not in template:
             raise ValueError(f"Prompt template has no {{{key}}} placeholder.")
     out = template.replace("{codebook}", codebook.render())
+    for placeholder, text in input_wording(include_desc).items():
+        out = out.replace(placeholder, text)
     for key in MUTABLE_KEYS:
         out = out.replace(f"{{{key}}}", (mutable.get(key) or "").strip() or "(none)")
     return (out
@@ -128,13 +151,14 @@ def load_mutable(path, codebook: Codebook) -> dict:
 
 # ───────────────────────── main ─────────────────────────
 def classify_one(row, cfg, client, model, gen_config, codebook, include_reasoning,
-                 include_subcategory, run_info, out_path, failed_log) -> bool:
+                 include_subcategory, include_desc, run_info, out_path, failed_log) -> bool:
     vid = row["vid"]
     path = video_path(cfg, vid)
     gcfg = cfg["gemini"]
     try:
         with gu.video_part(client, path, gcfg.get("inline_limit_mb", 18)) as vpart:
-            resp = gu.generate(client, model, [vpart, USER_MESSAGE], gen_config,
+            msg = user_message(row.get(cfg["data"].get("desc_col", "desc")), include_desc)
+            resp = gu.generate(client, model, [vpart, msg], gen_config,
                                gcfg.get("max_retries", 5))
         pred = parse_response(resp, codebook, include_reasoning, include_subcategory)
     except Exception as e:
@@ -154,6 +178,7 @@ def classify_one(row, cfg, client, model, gen_config, codebook, include_reasonin
         **{c: row.get(c) for c in cfg["data"].get("extra_cols", []) if c != label_col},
         "video_size_mb": round(path.stat().st_size / 1024 / 1024, 2),
         "finish_reason": gu.finish_reason(resp),
+        "model_version": getattr(resp, "model_version", None),  # what the API actually served
         **gu.usage(resp),
         **run_info,
         "generated_at": now_iso(),
@@ -182,6 +207,7 @@ def main():
     codebook = load_codebook(tcfg["codebook"])
     labels = codebook.label_names
     include_subcategory = bool(tcfg.get("include_subcategory", True))
+    include_desc = bool(tcfg.get("include_desc", True))
     if include_subcategory and not codebook.has_subcategories:
         print("Note: codebook has no subcategories; `include_subcategory` is ignored.")
         include_subcategory = False
@@ -193,7 +219,9 @@ def main():
     mutable_path = tcfg.get("mutable_prompt")
     mutable = load_mutable(mutable_path, codebook) if mutable_path else {}
     system_prompt = build_system_prompt(template, codebook, mutable, include_reasoning,
-                                        include_subcategory)
+                                        include_subcategory, include_desc)
+    # The user message differs per video only by the title; hash its template.
+    user_template = (TITLE_TEMPLATE if include_desc else "") + USER_MESSAGE
 
     # Everything that affects model output goes into the run signature.
     settings = {
@@ -206,12 +234,14 @@ def main():
         "include_reasoning": include_reasoning,
         "include_subcategory": include_subcategory,
         "shots": 0,
-        "prompt_hash": short_hash(system_prompt + "\n\n" + USER_MESSAGE),
+        "prompt_hash": short_hash(system_prompt + "\n\n" + user_template),
         "codebook": codebook.name,
         "codebook_hash": codebook.hash,
         "mutable_prompt": str(mutable_path) if mutable_path else None,
         "mutable_hash": short_hash(mutable) if mutable else None,
     }
+    if include_desc:   # added only when on, so earlier runs without the title keep their run_id
+        settings["include_desc"] = True
     run_id = short_hash(settings)
     run_info = {"run_id": run_id, **{k: v for k, v in settings.items() if k != "task"}}
 
@@ -239,7 +269,9 @@ def main():
         print("=" * 30 + " SYSTEM PROMPT " + "=" * 30)
         print(system_prompt)
         print("=" * 30 + " USER MESSAGE " + "=" * 31)
-        print("[video]\n" + USER_MESSAGE)
+        example = next((d.iloc[0] for d in (todo, cached, df) if len(d)), None)
+        desc = None if example is None else example.get(cfg["data"].get("desc_col", "desc"))
+        print("[video]\n" + user_message(desc, include_desc))
         print("=" * 75)
         print(json.dumps(settings, indent=2, ensure_ascii=False))
         return
@@ -248,7 +280,7 @@ def main():
     meta_path = out_dir / f"{stem}.meta.json"
     if not meta_path.exists():
         meta_path.write_text(json.dumps({**settings, "run_id": run_id, "created_at": now_iso(),
-                                         "system_prompt": system_prompt, "user_message": USER_MESSAGE,
+                                         "system_prompt": system_prompt, "user_message": user_template,
                                          "codebook_path": str(codebook.path)},
                                         indent=2, ensure_ascii=False), encoding="utf-8")
 
@@ -259,7 +291,7 @@ def main():
     rows = todo.to_dict("records")
     with ThreadPoolExecutor(max_workers=tcfg.get("workers", 4)) as pool:
         futs = [pool.submit(classify_one, r, cfg, client, model, gen_config, codebook,
-                            include_reasoning, include_subcategory, run_info, out_path,
+                            include_reasoning, include_subcategory, include_desc, run_info, out_path,
                             failed_log) for r in rows]
         for i, f in enumerate(as_completed(futs), 1):
             ok += bool(f.result())
