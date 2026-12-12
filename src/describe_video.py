@@ -36,7 +36,7 @@ HEADINGS = ["SPEECH", "ON-SCREEN TEXT", "PEOPLE", "VISUALS", "SOUND", "SEQUENCE"
 
 def missing_headings(text: str) -> list[str]:
     return [h for h in HEADINGS
-            if not re.search(rf"^[#*\s]*{re.escape(h)}[*\s]*:", text, flags=re.M)]
+            if not re.search(rf"^[#*\s]*{re.escape(h)}[*\s]*(:|$)", text, flags=re.M)]
 
 
 def task_model(cfg: dict, task: str) -> str:

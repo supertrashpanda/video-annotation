@@ -131,7 +131,7 @@ def classify_one(rec, cfg, client, model, gen_config, codebook, run_info, out_pa
         "categories": pred["categories"],
         # evidence of the chosen category, in the place evaluate.py looks for reasoning
         "reasoning": pred["categories"].get(category_key(pred["label"]), {}).get("evidence"),
-        "human_label": rec.get(label_col),
+        "human_label": rec.get("human_label"),
         **{c: rec.get(c) for c in cfg["data"].get("extra_cols", []) if c != label_col},
         "description_missing_headings": rec.get("missing_headings"),
         "finish_reason": gu.finish_reason(resp),
@@ -140,8 +140,8 @@ def classify_one(rec, cfg, client, model, gen_config, codebook, run_info, out_pa
         **run_info,
         "generated_at": now_iso(),
     })
-    mark = "✓" if pred["label"] == rec.get(label_col) else "·"
-    print(f"{mark} {vid}: {pred['label']}  (human: {rec.get(label_col)})")
+    mark = "✓" if pred["label"] == rec.get("human_label") else "·"
+    print(f"{mark} {vid}: {pred['label']}  (human: {rec.get('human_label')})")
     return True
 
 
