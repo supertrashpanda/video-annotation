@@ -30,6 +30,7 @@ import argparse
 import json
 from pathlib import Path
 
+from src import loops
 from src.codebook import load_codebook, load_mutable
 from src.common import (append_jsonl, load_config, log_failure, now_iso, read_jsonl, resolve,
                         run_rows, select_rows, short_hash)
@@ -64,7 +65,7 @@ def shared_setup(cfg: dict) -> dict:
             "mutable": mutable, "system_prompt": system_prompt}
 
 
-def shared_settings(s: dict, desc_recs: list[dict]) -> dict:
+def shared_settings(s: dict, desc_recs: list[dict], loop_rule: dict | None = None) -> dict:
     """Run-signature entries shared by the Gemini and open-weight step-2 runs."""
     return {
         "input": MODE,
@@ -78,6 +79,7 @@ def shared_settings(s: dict, desc_recs: list[dict]) -> dict:
         "mutable_hash": short_hash(s["mutable"]) if s["mutable"] else None,
         "description_run_id": desc_recs[0].get("run_id"),
         "description_model": desc_recs[0].get("model"),
+        "loop_rule": loop_rule,        # None: descriptions are used as written
     }
 
 
@@ -92,14 +94,38 @@ def find_description_run(arg: str, cfg: dict) -> Path:
     return hits[0]
 
 
-def load_descriptions(arg: str, cfg: dict, ids: str | None, limit: int | None):
+def apply_loop_rule(recs: list[dict]) -> int:
+    """Collapse repeated blocks in every description (src.loops); the step-1 file is not
+    changed. Adds description_degenerate / description_loop_start / description_chars_removed
+    to each record. Returns the number of descriptions that were changed."""
+    changed = 0
+    for r in recs:
+        clean, info = loops.collapse_repeats(r["description"])
+        r["description_degenerate"] = info is not None
+        r["description_loop_start"] = info["first_start"] if info else None
+        r["description_chars_removed"] = info["chars_removed"] if info else 0
+        if info:
+            r["description"] = clean
+            changed += 1
+    return changed
+
+
+def load_descriptions(arg: str, cfg: dict, ids: str | None, limit: int | None,
+                      use_loop_rule: bool = True):
     import pandas as pd
     desc_file = find_description_run(arg, cfg)
     recs = [r for r in read_jsonl(desc_file) if r.get("description")]
     if not recs:
         raise SystemExit(f"No descriptions in {desc_file}")
+    if use_loop_rule:
+        apply_loop_rule(recs)
     df = pd.DataFrame(recs).drop_duplicates("vid", keep="last")
     return desc_file, recs, select_rows(df, ids, limit)
+
+
+def _int_or_none(v):
+    """pandas turns a missing integer into NaN; keep the record valid JSON."""
+    return None if v is None or v != v else int(v)
 
 
 def make_record(rec: dict, pred: dict, cfg: dict, extra: dict) -> dict:
@@ -115,6 +141,10 @@ def make_record(rec: dict, pred: dict, cfg: dict, extra: dict) -> dict:
         "human_label": rec.get("human_label"),
         **{c: rec.get(c) for c in cfg["data"].get("extra_cols", []) if c != label_col},
         "description_missing_headings": rec.get("missing_headings"),
+        "description_finish_reason": rec.get("finish_reason"),
+        "description_degenerate": rec.get("description_degenerate"),
+        "description_loop_start": _int_or_none(rec.get("description_loop_start")),
+        "description_chars_removed": _int_or_none(rec.get("description_chars_removed")),
         **extra,
         "generated_at": now_iso(),
     }
@@ -167,6 +197,8 @@ def main():
     ap.add_argument("--config", default="config.yaml")
     ap.add_argument("--ids", help="text file with one vid per line")
     ap.add_argument("--limit", type=int, help="only the first N videos (after --ids)")
+    ap.add_argument("--keep-loops", action="store_true",
+                    help="use the descriptions as written (no repetition rule, src.loops)")
     ap.add_argument("--dry-run", action="store_true", help="print prompt and run info; call no model")
     args = ap.parse_args()
 
@@ -174,12 +206,13 @@ def main():
     tcfg = cfg[TASK]
     backend = make_backend(args.backend or tcfg.get("backend", "gemini"), cfg, TASK, args.model_path)
     s = shared_setup(cfg)
-    desc_file, desc_recs, df = load_descriptions(args.descriptions, cfg, args.ids, args.limit)
+    desc_file, desc_recs, df = load_descriptions(args.descriptions, cfg, args.ids, args.limit,
+                                                 use_loop_rule=not args.keep_loops)
     schema = json_schema(s["codebook"], s["include_reasoning"], s["include_subcategory"])
     max_new = int(tcfg.get("max_new_tokens", 1024))   # local models only
 
     settings = {"task": TASK, **backend.settings(video=False, max_new_tokens=max_new),
-                **shared_settings(s, desc_recs)}
+                **shared_settings(s, desc_recs, None if args.keep_loops else loops.RULE)}
     run_id = short_hash(settings)
     run_info = {"run_id": run_id, **{k: v for k, v in settings.items() if k != "task"}}
 
@@ -193,6 +226,12 @@ def main():
 
     print(f"Run {run_id}  ->  {out_path.relative_to(resolve('.'))}")
     print(f"Descriptions: {desc_file.name} ({len(desc_recs)} videos)")
+    if args.keep_loops:
+        print("Repetition rule: off (--keep-loops)")
+    else:
+        n_deg = int(df["description_degenerate"].sum())
+        print(f"Repetition rule (src.loops): {n_deg} of {len(df)} selected descriptions "
+              f"had repeated blocks removed ({int(df['description_chars_removed'].sum())} characters)")
     print(f"{len(df)} selected | {len(done & set(df['vid']))} already done | {len(todo)} to classify\n")
 
     if args.dry_run:
