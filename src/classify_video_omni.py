@@ -42,6 +42,8 @@ def classify_one(row, cfg, bundle, model, system_prompt, ocfg, codebook, include
     except Exception as e:
         print(f"FAIL {vid}: {str(e)[:200]}")
         log_failure(failed_log, vid, TASK, e)
+        e = None
+        ou.free_gpu_memory()      # after an out-of-memory error, do not let it hit the next video
         return False
 
     label_col = cfg["data"]["label_col"]
@@ -99,7 +101,8 @@ def main():
         "task": TASK, "model": model, "backend": "omni_local", "do_sample": False,
         "max_new_tokens": ocfg.get("max_new_tokens", 512),
         "use_audio_in_video": bool(ocfg.get("use_audio_in_video", False)),
-        "fps": ocfg.get("fps", 1), "max_pixels": ocfg.get("max_pixels"), "dtype": "bfloat16",
+        "fps": ocfg.get("fps", 1), "max_frames": ocfg.get("max_frames"),
+        "max_pixels": ocfg.get("max_pixels"), "dtype": "bfloat16",
         "include_reasoning": include_reasoning, "include_subcategory": include_subcategory,
         "shots": 0,
         "prompt_hash": short_hash(system_prompt + "\n\n" + user_template),
