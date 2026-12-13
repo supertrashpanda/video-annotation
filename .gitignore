@@ -12,3 +12,8 @@ __pycache__/
 .DS_Store
 logs/
 !outputs/describe_video/
+
+# never commit video files, wherever they land
+*.mp4
+*.mov
+ykl5847@*/
