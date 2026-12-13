@@ -71,10 +71,25 @@ def prefix_allowed_tokens_fn(data, schema: dict):
     # key order (that of `required`: reasoning -> subcategory -> label) is set on that new
     # config, which all sub-parsers share.
     # Raw control characters inside strings are still possible (lm-format-enforcer's
-    # free-text shortcut allows them); omni_utils.extract_json parses with strict=False.
+    # free-text shortcut allows them); src.backends.extract_json parses with strict=False.
     parser.config.force_json_field_order = True
+
+    eos = data.eos_token_id
+    eos_ids = set(eos if isinstance(eos, (list, tuple)) else [eos])
+    state = {"n_prompt": None}
 
     def fn(batch_id, sent):
         # The first sequence seen is taken as the prompt; later ones extend it.
-        return enforcer.get_allowed_tokens(sent.tolist()).allowed_tokens
+        seq = sent.tolist()
+        if state["n_prompt"] is None:
+            state["n_prompt"] = len(seq)
+        allowed = enforcer.get_allowed_tokens(seq).allowed_tokens
+        # End-of-sequence is allowed only once the JSON object is complete. From then on
+        # the enforcer would also allow trailing whitespace; stop instead, so the model
+        # cannot spend the rest of max_new_tokens on blanks.
+        if len(seq) > state["n_prompt"]:
+            stop = [t for t in allowed if t in eos_ids]
+            if stop:
+                return stop
+        return allowed
     return fn

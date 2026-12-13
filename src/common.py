@@ -149,3 +149,23 @@ def log_failure(path: Path, vid: str, stage: str, err) -> None:
     msg = str(err).replace("\n", " ")[:3000]
     with _write_lock, open(path, "a", encoding="utf-8") as f:
         f.write(f"{now_iso()}\t{vid}\t{stage}\t{msg}\n")
+
+
+def run_rows(rows: list, fn, workers: int = 1, every: int = 50) -> int:
+    """Call fn(row) for every row (in parallel threads if workers > 1; one at a time for
+    a local model) and return how many returned True."""
+    ok = 0
+    if workers <= 1:
+        for i, r in enumerate(rows, 1):
+            ok += bool(fn(r))
+            if i % every == 0:
+                print(f"── progress {i}/{len(rows)}, {ok} ok", flush=True)
+        return ok
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [pool.submit(fn, r) for r in rows]
+        for i, f in enumerate(as_completed(futs), 1):
+            ok += bool(f.result())
+            if i % every == 0:
+                print(f"── progress {i}/{len(rows)}, {ok} ok", flush=True)
+    return ok

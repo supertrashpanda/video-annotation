@@ -19,6 +19,6 @@ nvidia-smi --query-gpu=name,memory.total --format=csv
 
 cd /storage/work/ykl5847/video-annotation
 export HF_HUB_OFFLINE=1          # compute nodes may have no internet; use the local model copy
-python -u -m src.classify_video_omni \
+python -u -m src.classify_video --backend omni --model-path /storage/work/ykl5847/Qwen2.5-Omni-7B \
   --ids data/splits/pilot20_ids.txt --limit "${LIMIT:-5}"
 echo "[$(date +%T)] done"

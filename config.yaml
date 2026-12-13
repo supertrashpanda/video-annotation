@@ -46,29 +46,49 @@ classify_video:
                                # (only used if the codebook defines subcategories)
   include_desc: true           # send the post title (data.desc_col) with the video; on in all
                                # conditions by design - set false only for an ablation
-  workers: 4                   # concurrent requests; lower this if you hit rate limits
+  backend: gemini              # gemini | omni   (--backend overrides)
+  workers: 4                   # concurrent Gemini requests; lower this if you hit rate limits
+                               # (local models always run one video at a time)
+  max_new_tokens: 1024         # output cap for local models (Gemini has none)
 
-# Two-step pipeline. Both steps use the `gemini` settings below; a step may set its own
-# `model` to override gemini.model.
+# Two-step pipeline. With the Gemini backend a step may set its own `model` to override
+# gemini.model.
 describe_video:                # step 1: video -> text description
   prompt_template: prompts/describe_video.md
   output_dir: outputs/describe_video
+  backend: gemini              # gemini | omni
   workers: 4
+  max_new_tokens: 2048         # local models; Gemini descriptions ran to ~4,500 tokens, so a
+                               # longer one is cut off (finish_reason LENGTH is reported)
 
 classify_text:                 # step 2: description + title -> category. The prompt, codebook,
                                # examples, clarifications and output options are those of
                                # classify_video above; only the input differs.
   output_dir: outputs/classify_text
+  backend: gemini              # gemini | omni | text_lm
   workers: 8
+  max_new_tokens: 1024         # local models only
 
-classify_text_open:            # step 2 with a local open-weight model (src.classify_text_open);
-                               # classification settings as in classify_video
-  model_path: Qwen/Qwen3-8B    # local folder or Hugging Face id; --model-path overrides
+# ── Model backends (src/backends/) ──────────────────────────────────────────────────
+# Local models: the output is constrained to the task's JSON schema when
+# constrained_decoding is on (lm-format-enforcer; one label from the codebook, as with
+# Gemini's structured output). model_path is machine-specific; --model-path overrides it.
+omni:                          # Qwen2.5-Omni (video + audio, or text only); needs a GPU
+  name: qwen2.5-omni-7b        # used in output file names / run_id
+  model_path: /work/ykl5847/Qwen2.5-Omni-7B
+  attn_implementation: sdpa
+  fps: 1                       # frames per second sampled from the video ...
+  max_frames: 32               # ... but at most this many frames per video, spread evenly over its length.
+                               # Without a cap a 3-minute video gives ~180 frames and runs out of GPU memory.
+  max_pixels: 151200           # 360*420; limits visual tokens
+  use_audio_in_video: true     # also feed the audio track (needed for speech; more GPU memory)
+  constrained_decoding: true
+
+text_lm:                       # a local text-only model, for two-step step 2 (CPU or GPU)
+  model_path: Qwen/Qwen3-8B    # local folder or Hugging Face id
   dtype: bfloat16
   enable_thinking: false       # Qwen3 chat-template switch; thinking is very slow on CPU
-  constrained_decoding: true   # restrict the reply to the output JSON schema (lm-format-enforcer):
-                               # one label from the codebook, as with Gemini's response_schema
-  max_new_tokens: 1024
+  constrained_decoding: true
 
 gemini:
   model: gemini-3.5-flash

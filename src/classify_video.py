@@ -1,31 +1,31 @@
-"""Single-step pipeline: classify each video directly with Gemini and a codebook.
+"""Single-step pipeline: classify each video directly with a multimodal model and a codebook.
 
-Reads cached videos from data/videos/ (run src.download_videos first), sends each
-video together with the codebook prompt to Gemini, and writes one JSON record per
-video to outputs/classify_video/<codebook>_<model>_<run_id>.jsonl.
+Reads cached videos from data/videos/ (run src.download_videos first), sends each video
+and its post title together with the codebook prompt to the model, and writes one JSON
+record per video to outputs/classify_video/<codebook>_<model>_<run_id>.jsonl.
 
-The run_id is a hash of everything that affects the output (model, prompt, codebook,
-temperature, thinking, ...). Re-running with identical settings resumes the same
-file and skips finished videos; changing any setting starts a new run file.
+Backends (src.backends): gemini (default) or omni (Qwen2.5-Omni, local GPU). The prompt,
+codebook, output schema and checks are the same for both; the output is constrained to
+the schema (reasoning -> subcategory -> label, one category).
+
+The run_id is a hash of everything that affects the output (model, decoding, prompt,
+codebook, ...). Re-running with identical settings resumes the same file and skips
+finished videos; changing any setting starts a new run file.
 
 Usage (from the repository root):
     export GEMINI_API_KEY="..."
     python -m src.classify_video --dry-run            # show the prompt and run_id only
-    python -m src.classify_video --limit 10           # small test
-    python -m src.classify_video                      # all cached videos
-    python -m src.classify_video --ids dev_ids.txt    # a fixed subset
+    python -m src.classify_video --ids data/splits/pilot20_ids.txt
+    python -m src.classify_video --backend omni --ids data/splits/pilot20_ids.txt --limit 3
 """
 from __future__ import annotations
 
 import argparse
 import json
 
-import yaml
-from concurrent.futures import ThreadPoolExecutor, as_completed
-
 from src.codebook import MUTABLE_KEYS, Codebook, load_codebook, load_mutable
 from src.common import (append_jsonl, load_config, load_dataset, log_failure, now_iso,
-                        read_jsonl, resolve, select_rows, short_hash, video_path)
+                        read_jsonl, resolve, run_rows, select_rows, short_hash, video_path)
 
 TASK = "classify_video"
 USER_MESSAGE = "Watch this video and classify it according to the codebook."
@@ -113,16 +113,16 @@ def build_system_prompt(template: str, codebook: Codebook, mutable: dict, includ
             .strip())
 
 
-REASONING_MAX_CHARS = 1000   # local constrained decoding only; the prompt asks for 2-4 sentences
+REASONING_MAX_CHARS = 1000   # local models only; the prompt asks for 2-4 sentences
 
 
 def json_schema(codebook: Codebook, include_reasoning: bool, include_subcategory: bool) -> dict:
-    """The output schema as plain JSON Schema, for local models with constrained decoding
-    (src.constrained). Same fields, values and order as response_schema below:
-    reasoning -> subcategory -> label; label and subcategory limited to the codebook.
-    `reasoning` is capped at REASONING_MAX_CHARS so a model that keeps writing cannot use
-    up max_new_tokens before the label: the string is closed at the cap and the JSON is
-    completed."""
+    """The output schema, for every backend: reasoning -> subcategory -> label, label and
+    subcategory limited to the codebook. Gemini receives it converted to the API's schema
+    type (src.backends.gemini.to_gemini_schema); local models get constrained decoding
+    from it (src.constrained). `reasoning` is capped at REASONING_MAX_CHARS for local
+    models, so a model that keeps writing cannot use up max_new_tokens before the label
+    (the cap is not sent to Gemini)."""
     props = {"label": {"type": "string", "enum": list(codebook.label_names)}}
     order = ["label"]
     if include_subcategory:
@@ -135,29 +135,17 @@ def json_schema(codebook: Codebook, include_reasoning: bool, include_subcategory
             "additionalProperties": False}
 
 
-def response_schema(codebook: Codebook, include_reasoning: bool,
-                    include_subcategory: bool):
-    from google.genai import types
-    props = {"label": types.Schema(type=types.Type.STRING, enum=codebook.label_names)}
-    order = ["label"]
-    if include_subcategory:
-        props["subcategory"] = types.Schema(type=types.Type.STRING, enum=codebook.subcategory_names)
-        order = ["subcategory"] + order
-    if include_reasoning:
-        props["reasoning"] = types.Schema(type=types.Type.STRING)
-        order = ["reasoning"] + order  # generated in this order: reasoning -> subcategory -> label
-    return types.Schema(type=types.Type.OBJECT, properties=props, required=order,
-                        property_ordering=order)
-
-
 def parse_response(resp, codebook: Codebook, include_reasoning: bool,
                    include_subcategory: bool) -> dict:
+    """Check a reply (anything with `.text`) against the codebook. A reply that is not
+    JSON, or names a label or subcategory outside the codebook, raises (the video is
+    logged as failed and retried on the next run)."""
+    from src.backends import extract_json
     text = resp.text
     if not text:
-        from src import gemini_utils as gu
-        raise RuntimeError(f"empty response (finish_reason={gu.finish_reason(resp)})")
+        raise RuntimeError("empty response")
     try:
-        data = json.loads(text)
+        data = extract_json(text)
     except json.JSONDecodeError:
         raise RuntimeError(f"response is not valid JSON: {text[:200]!r}")
     label = str(data.get("label", "")).strip()
@@ -175,21 +163,20 @@ def parse_response(resp, codebook: Codebook, include_reasoning: bool,
 
 
 # ───────────────────────── main ─────────────────────────
-def classify_one(row, cfg, client, model, gen_config, codebook, include_reasoning,
+def classify_one(row, cfg, backend, system_prompt, schema, max_new, codebook, include_reasoning,
                  include_subcategory, include_desc, run_info, out_path, failed_log) -> bool:
-    from src import gemini_utils as gu
     vid = row["vid"]
     path = video_path(cfg, vid)
-    gcfg = cfg["gemini"]
     try:
-        with gu.video_part(client, path, gcfg.get("inline_limit_mb", 18)) as vpart:
-            msg = user_message(row.get(cfg["data"].get("desc_col", "desc")), include_desc)
-            resp = gu.generate(client, model, [vpart, msg], gen_config,
-                               gcfg.get("max_retries", 5))
-        pred = parse_response(resp, codebook, include_reasoning, include_subcategory)
+        msg = user_message(row.get(cfg["data"].get("desc_col", "desc")), include_desc)
+        reply = backend.generate(system_prompt, msg, video=path, schema=schema,
+                                 max_new_tokens=max_new)
+        pred = parse_response(reply, codebook, include_reasoning, include_subcategory)
     except Exception as e:
         print(f"FAIL {vid}: {str(e)[:200]}")
         log_failure(failed_log, vid, TASK, e)
+        e = None
+        backend.after_failure()
         return False
 
     label_col = cfg["data"]["label_col"]
@@ -203,9 +190,10 @@ def classify_one(row, cfg, client, model, gen_config, codebook, include_reasonin
         "human_label": row.get(label_col),
         **{c: row.get(c) for c in cfg["data"].get("extra_cols", []) if c != label_col},
         "video_size_mb": round(path.stat().st_size / 1024 / 1024, 2),
-        "finish_reason": gu.finish_reason(resp),
-        "model_version": getattr(resp, "model_version", None),  # what the API actually served
-        **gu.usage(resp),
+        "finish_reason": reply.finish_reason,
+        "model_version": reply.model_version,   # what the API actually served / local model path
+        **reply.usage,
+        **reply.extra,
         **run_info,
         "generated_at": now_iso(),
     }
@@ -213,22 +201,25 @@ def classify_one(row, cfg, client, model, gen_config, codebook, include_reasonin
     mark = "✓" if pred["label"] == record["human_label"] else "·"
     sub = f" [{pred['subcategory']}{'' if pred['subcategory_consistent'] in (True, None) else ' - INCONSISTENT'}]" \
         if pred["subcategory"] else ""
-    print(f"{mark} {vid}: {pred['label']}{sub}  (human: {record['human_label']})")
+    print(f"{mark} {vid}: {pred['label']}{sub}  (human: {record['human_label']})", flush=True)
     return True
 
 
 def main():
+    from src.backends import make_backend
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--backend", choices=("gemini", "omni"),
+                    help="model backend (default: classify_video.backend in the config, else gemini)")
+    ap.add_argument("--model-path", help="local model folder (omni); overrides the config")
     ap.add_argument("--config", default="config.yaml")
     ap.add_argument("--ids", help="text file with one vid per line")
     ap.add_argument("--limit", type=int, help="only the first N rows (after --ids)")
-    ap.add_argument("--dry-run", action="store_true", help="print prompt and run info, make no API calls")
+    ap.add_argument("--dry-run", action="store_true", help="print prompt and run info; call no model")
     args = ap.parse_args()
 
-    from src import gemini_utils as gu
     cfg = load_config(args.config)
-    tcfg, gcfg = cfg[TASK], cfg["gemini"]
-    model = gcfg["model"]
+    tcfg = cfg[TASK]
+    backend = make_backend(args.backend or tcfg.get("backend", "gemini"), cfg, TASK, args.model_path)
     include_reasoning = bool(tcfg.get("include_reasoning", True))
 
     codebook = load_codebook(tcfg["codebook"])
@@ -249,15 +240,13 @@ def main():
                                         include_subcategory, include_desc)
     # The user message differs per video only by the title; hash its template.
     user_template = (TITLE_TEMPLATE if include_desc else "") + USER_MESSAGE
+    schema = json_schema(codebook, include_reasoning, include_subcategory)
+    max_new = int(tcfg.get("max_new_tokens", 1024))   # local models only
 
     # Everything that affects model output goes into the run signature.
     settings = {
         "task": TASK,
-        "model": model,
-        "temperature": gcfg.get("temperature", 0.0),
-        "seed": gcfg.get("seed"),
-        "thinking": gu.thinking_settings(gcfg),
-        "media_resolution": gcfg.get("media_resolution"),
+        **backend.settings(video=True, max_new_tokens=max_new),
         "include_reasoning": include_reasoning,
         "include_subcategory": include_subcategory,
         "shots": 0,
@@ -274,7 +263,7 @@ def main():
 
     out_dir = resolve(tcfg["output_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{codebook.name}_{model}_{run_id}"
+    stem = f"{codebook.name}_{backend.name}_{run_id}"
     out_path = out_dir / f"{stem}.jsonl"
     failed_log = out_dir / f"{stem}_failed.log"
 
@@ -311,25 +300,18 @@ def main():
                                          "codebook_path": str(codebook.path)},
                                         indent=2, ensure_ascii=False), encoding="utf-8")
 
-    client = gu.make_client()
-    gen_config = gu.build_generation_config(gcfg, system_prompt, response_schema(codebook, include_reasoning, include_subcategory))
-
-    ok = 0
+    backend.load()
     rows = todo.to_dict("records")
-    with ThreadPoolExecutor(max_workers=tcfg.get("workers", 4)) as pool:
-        futs = [pool.submit(classify_one, r, cfg, client, model, gen_config, codebook,
-                            include_reasoning, include_subcategory, include_desc, run_info, out_path,
-                            failed_log) for r in rows]
-        for i, f in enumerate(as_completed(futs), 1):
-            ok += bool(f.result())
-            if i % 50 == 0:
-                print(f"── progress {i}/{len(rows)}, {ok} ok")
+    ok = run_rows(rows, lambda r: classify_one(
+        r, cfg, backend, system_prompt, schema, max_new, codebook, include_reasoning,
+        include_subcategory, include_desc, run_info, out_path, failed_log),
+        backend.workers(tcfg))
 
     print(f"\nDone: {ok} classified, {len(rows) - ok} failed. Results: {out_path}")
     if len(rows) - ok:
         print(f"Failures logged to {failed_log}. Re-run the same command to retry them.")
 
-    # Quick accuracy summary over the whole run file (full evaluation comes later).
+    # Quick accuracy summary over the whole run file (full evaluation: src.evaluate).
     recs = read_jsonl(out_path)
     if recs:
         acc = sum(r["pred_label"] == r["human_label"] for r in recs) / len(recs)

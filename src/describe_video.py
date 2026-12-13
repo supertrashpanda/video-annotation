@@ -1,4 +1,4 @@
-"""Two-step pipeline, step 1: describe each video in text with Gemini.
+"""Two-step pipeline, step 1: describe each video in text with a multimodal model.
 
 Sends each cached video with the description prompt (prompts/describe_video.md) and
 writes one record per video, holding the free-text description, to
@@ -13,20 +13,23 @@ The run_id is a hash of everything that affects the output (model, prompt,
 temperature, thinking, ...). Re-running with identical settings resumes the same
 file and skips finished videos.
 
+Backends (src.backends): gemini (default) or omni (Qwen2.5-Omni, local GPU, with the
+audio track when use_audio_in_video is on). The description is free text (no schema).
+
 Usage (from the repository root):
     export GEMINI_API_KEY="..."
     python -m src.describe_video --dry-run
     python -m src.describe_video --ids data/splits/pilot20_ids.txt
+    python -m src.describe_video --backend omni --ids data/splits/pilot20_ids.txt --limit 3
 """
 from __future__ import annotations
 
 import argparse
 import json
 import re
-from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from src.common import (append_jsonl, load_config, load_dataset, log_failure, now_iso,
-                        read_jsonl, resolve, select_rows, short_hash, video_path)
+                        read_jsonl, resolve, run_rows, select_rows, short_hash, video_path)
 
 TASK = "describe_video"
 USER_MESSAGE = "Describe this video."
@@ -39,30 +42,23 @@ def missing_headings(text: str) -> list[str]:
             if not re.search(rf"^[#*\s]*{re.escape(h)}[*\s]*(:|$)", text, flags=re.M)]
 
 
-def task_model(cfg: dict, task: str) -> str:
-    """A task section may set its own `model`; otherwise gemini.model is used."""
-    return cfg[task].get("model") or cfg["gemini"]["model"]
-
-
-def describe_one(row, cfg, client, model, gen_config, run_info, out_path, failed_log) -> bool:
-    from src import gemini_utils as gu
+def describe_one(row, cfg, backend, system_prompt, max_new, run_info, out_path,
+                 failed_log) -> bool:
     vid = row["vid"]
     path = video_path(cfg, vid)
-    gcfg = cfg["gemini"]
     try:
-        with gu.video_part(client, path, gcfg.get("inline_limit_mb", 18)) as vpart:
-            resp = gu.generate(client, model, [vpart, USER_MESSAGE], gen_config,
-                               gcfg.get("max_retries", 5))
-        text = (resp.text or "").strip()
-        if not text:
-            raise RuntimeError(f"empty response (finish_reason={gu.finish_reason(resp)})")
+        reply = backend.generate(system_prompt, USER_MESSAGE, video=path, max_new_tokens=max_new)
+        text = reply.text.strip()
     except Exception as e:
         print(f"FAIL {vid}: {str(e)[:200]}")
         log_failure(failed_log, vid, TASK, e)
+        e = None
+        backend.after_failure()
         return False
 
     missing = missing_headings(text)
     label_col = cfg["data"]["label_col"]
+    extra = {k: v for k, v in reply.extra.items() if k != "raw_text"}   # the description is the text
     append_jsonl(out_path, {
         "vid": vid,
         "video_id": row.get("video_id"),
@@ -71,37 +67,40 @@ def describe_one(row, cfg, client, model, gen_config, run_info, out_path, failed
         "human_label": row.get(label_col),
         **{c: row.get(c) for c in cfg["data"].get("extra_cols", []) if c != label_col},
         "video_size_mb": round(path.stat().st_size / 1024 / 1024, 2),
-        "finish_reason": gu.finish_reason(resp),
-        "model_version": getattr(resp, "model_version", None),
-        **gu.usage(resp),
+        "finish_reason": reply.finish_reason,
+        "model_version": reply.model_version,
+        **reply.usage,
+        **extra,
         **run_info,
         "generated_at": now_iso(),
     })
-    print(f"✓ {vid}: {len(text)} chars" + (f"  (missing headings: {missing})" if missing else ""))
+    cut = "  CUT OFF at max_new_tokens" if reply.finish_reason == "LENGTH" else ""
+    print(f"✓ {vid}: {len(text)} chars" + (f"  (missing headings: {missing})" if missing else "")
+          + cut, flush=True)
     return True
 
 
 def main():
+    from src.backends import make_backend
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--backend", choices=("gemini", "omni"),
+                    help="model backend (default: describe_video.backend in the config, else gemini)")
+    ap.add_argument("--model-path", help="local model folder (omni); overrides the config")
     ap.add_argument("--config", default="config.yaml")
     ap.add_argument("--ids", help="text file with one vid per line")
     ap.add_argument("--limit", type=int, help="only the first N rows (after --ids)")
-    ap.add_argument("--dry-run", action="store_true", help="print prompt and run info, make no API calls")
+    ap.add_argument("--dry-run", action="store_true", help="print prompt and run info; call no model")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
-    tcfg, gcfg = cfg[TASK], cfg["gemini"]
-    model = task_model(cfg, TASK)
+    tcfg = cfg[TASK]
+    backend = make_backend(args.backend or tcfg.get("backend", "gemini"), cfg, TASK, args.model_path)
     system_prompt = resolve(tcfg["prompt_template"]).read_text(encoding="utf-8").strip()
+    max_new = int(tcfg.get("max_new_tokens", 2048))   # local models only
 
-    from src.gemini_utils import thinking_settings
     settings = {
         "task": TASK,
-        "model": model,
-        "temperature": gcfg.get("temperature", 0.0),
-        "seed": gcfg.get("seed"),
-        "thinking": thinking_settings(gcfg),
-        "media_resolution": gcfg.get("media_resolution"),
+        **backend.settings(video=True, max_new_tokens=max_new, schema=False),
         "prompt_hash": short_hash(system_prompt + "\n\n" + USER_MESSAGE),
     }
     run_id = short_hash(settings)
@@ -109,7 +108,7 @@ def main():
 
     out_dir = resolve(tcfg["output_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"describe_{model}_{run_id}"
+    stem = f"describe_{backend.name}_{run_id}"
     out_path = out_dir / f"{stem}.jsonl"
     failed_log = out_dir / f"{stem}_failed.log"
 
@@ -138,26 +137,21 @@ def main():
                                          "user_message": USER_MESSAGE},
                                         indent=2, ensure_ascii=False), encoding="utf-8")
 
-    from src import gemini_utils as gu
-    client = gu.make_client()
-    gen_config = gu.build_generation_config(gcfg, system_prompt)  # free text, no schema
-
-    ok = 0
+    backend.load(need_schema=False)
     rows = todo.to_dict("records")
-    with ThreadPoolExecutor(max_workers=tcfg.get("workers", 4)) as pool:
-        futs = [pool.submit(describe_one, r, cfg, client, model, gen_config, run_info,
-                            out_path, failed_log) for r in rows]
-        for i, f in enumerate(as_completed(futs), 1):
-            ok += bool(f.result())
-            if i % 50 == 0:
-                print(f"── progress {i}/{len(rows)}, {ok} ok")
+    ok = run_rows(rows, lambda r: describe_one(r, cfg, backend, system_prompt, max_new, run_info,
+                                               out_path, failed_log), backend.workers(tcfg))
 
     print(f"\nDone: {ok} described, {len(rows) - ok} failed. Results: {out_path}")
     if len(rows) - ok:
         print(f"Failures logged to {failed_log}. Re-run the same command to retry them.")
-    n_flag = sum(bool(r.get("missing_headings")) for r in read_jsonl(out_path))
+    recs = read_jsonl(out_path)
+    n_flag = sum(bool(r.get("missing_headings")) for r in recs)
     if n_flag:
         print(f"{n_flag} description(s) lack one or more required headings (field `missing_headings`).")
+    n_cut = sum(r.get("finish_reason") in ("LENGTH", "MAX_TOKENS") for r in recs)
+    if n_cut:
+        print(f"{n_cut} description(s) were cut off by the output limit (finish_reason).")
     print(f"Next: python -m src.classify_text --descriptions {run_id}")
 
 

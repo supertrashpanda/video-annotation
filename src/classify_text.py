@@ -12,23 +12,27 @@ Output: outputs/classify_text/<codebook>_<model>_<run_id>.jsonl, with the same r
 fields as single-step runs, so src.evaluate treats both alike. The run_id covers the
 same settings as single-step plus the step-1 run_id.
 
+Backends (src.backends): gemini (default), omni (Qwen2.5-Omni with text input only) or
+text_lm (a local text-only model such as Qwen3-8B). The output is constrained to the same
+schema for all of them (reasoning -> subcategory -> label, one category).
+
 Usage (from the repository root):
     export GEMINI_API_KEY="..."
     python -m src.classify_text --descriptions <describe run_id> --dry-run
     python -m src.classify_text --descriptions <describe run_id> --ids data/splits/pilot20_ids.txt
+    python -m src.classify_text --backend omni --descriptions <describe run_id> --ids ...
+    python -m src.classify_text --backend text_lm --model-path /path/to/Qwen3-8B --descriptions ...
     python -m src.evaluate <classify_text run_id> --ids data/splits/pilot20_ids.txt
 """
 from __future__ import annotations
 
 import argparse
 import json
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from src.codebook import load_codebook, load_mutable
 from src.common import (append_jsonl, load_config, log_failure, now_iso, read_jsonl, resolve,
-                        select_rows, short_hash)
-from src.describe_video import task_model
+                        run_rows, select_rows, short_hash)
 
 TASK = "classify_text"
 SHARED = "classify_video"      # config section holding the shared classification settings
@@ -131,51 +135,57 @@ def summary(out_path: Path) -> None:
         print(f"Raw agreement with human labels so far: {acc:.1%} (n={len(recs)})")
 
 
-def classify_one(rec, cfg, client, model, gen_config, s, run_info, out_path, failed_log) -> bool:
-    from src import gemini_utils as gu
+def classify_one(rec, cfg, backend, s, schema, max_new, run_info, out_path, failed_log) -> bool:
     from src.classify_video import parse_response
     try:
         msg = user_message(rec.get(cfg["data"].get("desc_col", "desc")), rec["description"])
-        resp = gu.generate(client, model, [msg], gen_config, cfg["gemini"].get("max_retries", 5))
-        pred = parse_response(resp, s["codebook"], s["include_reasoning"], s["include_subcategory"])
+        reply = backend.generate(s["system_prompt"], msg, schema=schema, max_new_tokens=max_new)
+        pred = parse_response(reply, s["codebook"], s["include_reasoning"], s["include_subcategory"])
     except Exception as e:
-        print(f"FAIL {rec['vid']}: {str(e)[:200]}")
+        print(f"FAIL {rec['vid']}: {str(e)[:300]}")
         log_failure(failed_log, rec["vid"], TASK, e)
+        e = None
+        backend.after_failure()
         return False
     append_jsonl(out_path, make_record(rec, pred, cfg, {
-        "finish_reason": gu.finish_reason(resp),
-        "model_version": getattr(resp, "model_version", None),
-        **gu.usage(resp), **run_info}))
+        "finish_reason": reply.finish_reason,
+        "model_version": reply.model_version,
+        **reply.usage, **reply.extra, **run_info}))
     print_result(rec, pred)
     return True
 
 
 def main():
+    from src.backends import make_backend
+    from src.classify_video import json_schema
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--descriptions", required=True,
                     help="description run file (.jsonl) or its run_id, from src.describe_video")
+    ap.add_argument("--backend", choices=("gemini", "omni", "text_lm"),
+                    help="model backend (default: classify_text.backend in the config, else gemini)")
+    ap.add_argument("--model-path", help="local model folder (omni, text_lm); overrides the config")
     ap.add_argument("--config", default="config.yaml")
     ap.add_argument("--ids", help="text file with one vid per line")
     ap.add_argument("--limit", type=int, help="only the first N videos (after --ids)")
-    ap.add_argument("--dry-run", action="store_true", help="print prompt and run info, make no API calls")
+    ap.add_argument("--dry-run", action="store_true", help="print prompt and run info; call no model")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
-    tcfg, gcfg = cfg[TASK], cfg["gemini"]
-    model = task_model(cfg, TASK)
+    tcfg = cfg[TASK]
+    backend = make_backend(args.backend or tcfg.get("backend", "gemini"), cfg, TASK, args.model_path)
     s = shared_setup(cfg)
     desc_file, desc_recs, df = load_descriptions(args.descriptions, cfg, args.ids, args.limit)
+    schema = json_schema(s["codebook"], s["include_reasoning"], s["include_subcategory"])
+    max_new = int(tcfg.get("max_new_tokens", 1024))   # local models only
 
-    from src.gemini_utils import thinking_settings
-    settings = {"task": TASK, "model": model, "temperature": gcfg.get("temperature", 0.0),
-                "seed": gcfg.get("seed"), "thinking": thinking_settings(gcfg),
+    settings = {"task": TASK, **backend.settings(video=False, max_new_tokens=max_new),
                 **shared_settings(s, desc_recs)}
     run_id = short_hash(settings)
     run_info = {"run_id": run_id, **{k: v for k, v in settings.items() if k != "task"}}
 
     out_dir = resolve(tcfg["output_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{s['codebook'].name}_{model}_{run_id}"
+    stem = f"{s['codebook'].name}_{backend.name}_{run_id}"
     out_path = out_dir / f"{stem}.jsonl"
     failed_log = out_dir / f"{stem}_failed.log"
     done = {r["vid"] for r in read_jsonl(out_path) if r.get("pred_label")}
@@ -204,22 +214,10 @@ def main():
                                          "description_file": str(desc_file)},
                                         indent=2, ensure_ascii=False), encoding="utf-8")
 
-    from src import gemini_utils as gu
-    from src.classify_video import response_schema
-    client = gu.make_client()
-    gen_config = gu.build_generation_config(
-        gcfg, s["system_prompt"],
-        response_schema(s["codebook"], s["include_reasoning"], s["include_subcategory"]))
-
-    ok = 0
+    backend.load()
     rows = todo.to_dict("records")
-    with ThreadPoolExecutor(max_workers=tcfg.get("workers", 4)) as pool:
-        futs = [pool.submit(classify_one, r, cfg, client, model, gen_config, s, run_info,
-                            out_path, failed_log) for r in rows]
-        for i, f in enumerate(as_completed(futs), 1):
-            ok += bool(f.result())
-            if i % 50 == 0:
-                print(f"── progress {i}/{len(rows)}, {ok} ok")
+    ok = run_rows(rows, lambda r: classify_one(r, cfg, backend, s, schema, max_new, run_info,
+                                               out_path, failed_log), backend.workers(tcfg))
 
     print(f"\nDone: {ok} classified, {len(rows) - ok} failed. Results: {out_path}")
     if len(rows) - ok:

@@ -100,14 +100,42 @@ differs: the step-1 description and the title instead of the video and the title
 template's input sentences are filled by input mode (`video+title`, `video`,
 `description+title`; see `input_wording()` in `src/classify_video.py`). The step-2
 run_id includes the step-1 run_id, so each result is tied to its descriptions.
-`src.classify_text_open` runs step 2 with a local open-weight model (transformers, CPU
-or GPU; `slurm/classify_text_open_cpu.slurm` for ROAR) with the same prompt and checks.
-Its output is constrained to the same JSON schema as Gemini's (`constrained_decoding:
-true`, via lm-format-enforcer; `src/constrained.py`): keys in the order reasoning ->
-subcategory -> label, label and subcategory limited to the codebook, `reasoning` at most
-1000 characters. Every complete reply therefore names exactly one category; a reply cut
-off by `max_new_tokens` is logged as a failure. Needs `pip install lm-format-enforcer`.
 Outputs: `outputs/describe_video/`, `outputs/classify_text/`.
+
+### Models (backends)
+
+Each task script takes `--backend` (default: the `backend` key of its config section):
+
+| backend   | model                                  | classify_video | describe_video | classify_text |
+|-----------|----------------------------------------|:--:|:--:|:--:|
+| `gemini`  | Gemini API (`gemini:` in config)        | ✓ | ✓ | ✓ |
+| `omni`    | Qwen2.5-Omni, local GPU (`omni:`)       | ✓ video + audio | ✓ video + audio | ✓ text only |
+| `text_lm` | local text-only model, e.g. Qwen3-8B (`text_lm:`) | | | ✓ |
+
+The prompt, codebook, output schema and checks do not depend on the backend. Every
+backend's output is constrained to the same JSON schema (keys in the order reasoning ->
+subcategory -> label; label and subcategory limited to the codebook): Gemini enforces it
+through the API's structured output, local models through constrained decoding
+(`constrained_decoding: true`, lm-format-enforcer; `src/constrained.py`, `reasoning` at
+most 1000 characters). Every complete reply therefore names exactly one category; a reply
+cut off by `max_new_tokens` (local models; set per task in the config) is logged as a
+failure. `--model-path` overrides a local model folder. Local models run one video at a
+time; `scripts/run_omni.sh` runs single step and both two-step steps with Qwen2.5-Omni on
+a GPU machine without Slurm (e.g. Jetstream), `slurm/` has ROAR job scripts.
+
+```bash
+python -m src.classify_video --backend omni --ids data/splits/pilot20_ids.txt --limit 3
+python -m src.describe_video --backend omni --ids data/splits/pilot20_ids.txt --limit 3
+python -m src.classify_text  --backend omni --descriptions <omni describe run_id>
+python -m src.classify_text  --backend text_lm --model-path /path/to/Qwen3-8B --descriptions <run_id>
+IDS=data/splits/pilot20_ids.txt LIMIT=3 bash scripts/run_omni.sh      # all three, Omni
+```
+
+Local models need (in their own environment): torch, transformers (>= 4.52 for
+Qwen2.5-Omni), accelerate, lm-format-enforcer, and for video qwen-omni-utils with a video
+reader (decord or a torchvision that has `io.read_video`). qwen-omni-utils reads the
+audio track through librosa; librosa >= 0.11 no longer accepts its audio objects
+("Invalid file: <audioread...>"), so use `librosa<0.11`.
 
 ## Splits
 
@@ -243,20 +271,31 @@ data/
 src/
   common.py                 config, dataset loading (vid key), JSONL helpers
   codebook.py               load + render codebook (shared with the future text classifier)
-  gemini_utils.py           generation config, video input, retries, token usage
   download_videos.py        local video cache: data/videos/{vid}.mp4
   make_splits.py            label-capped sampling + stratified train/dev/test split
-  classify_video.py         single-step pipeline
+  classify_video.py         single step: video + title -> label (prompt, schema, checks)
+  describe_video.py         two-step, step 1: video -> description
+  classify_text.py          two-step, step 2: description + title -> label
+  backends/                 one module per model backend, same generate() interface:
+    gemini.py               Gemini API: generation config, video input, retries, usage
+    omni.py                 Qwen2.5-Omni (video + audio, or text only), local GPU
+    text_lm.py              local text-only model (e.g. Qwen3-8B), CPU or GPU
+  constrained.py            constrained decoding for local models (lm-format-enforcer)
   evaluate.py               metrics for one run against the human labels
+scripts/run_omni.sh         Qwen2.5-Omni: single step + two-step, no Slurm (Jetstream)
+slurm/                      ROAR job scripts
 outputs/classify_video/     <codebook>_<model>_<run_id>.jsonl (+ .meta.json, _failed.log)
+outputs/describe_video/     describe_<model>_<run_id>.jsonl
+outputs/classify_text/      <codebook>_<model>_<run_id>.jsonl (run_id includes the description run)
 outputs/evaluate/           <run>[__<ids>]_metrics.json, _confusion.csv, _errors.csv
 ```
 
 ## Runs and reproducibility
 
-`run_id` is a hash of everything that affects model output: model, temperature, seed,
-thinking settings, media resolution, reasoning and subcategory on/off, the full rendered prompt, and the
-codebook file. Re-running with identical settings resumes the same output file and only
+`run_id` is a hash of everything that affects model output: model and decoding settings
+(for Gemini temperature, seed, thinking, media resolution; for local models frames,
+audio, output cap, constrained decoding), reasoning and subcategory on/off, the full
+rendered prompt, and the codebook file. Re-running with identical settings resumes the same output file and only
 processes unfinished videos. Changing any of them (e.g. editing the codebook during
 development) automatically starts a new run file, so earlier results are never mixed in.
 Each run also saves `<stem>.meta.json` with the exact prompt and settings.
@@ -269,5 +308,5 @@ point to a newer version), and the run settings.
 
 ## Not yet implemented
 
-few-shot prompting, an open-weight version of the two-step pipeline,
-open-weight models (Gemma 4), confidence intervals in evaluation, ASR+OCR baseline.
+few-shot prompting, other open-weight models (e.g. Gemma 4; a new backend module),
+confidence intervals in evaluation, ASR+OCR baseline.
