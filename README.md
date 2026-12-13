@@ -134,8 +134,8 @@ IDS=data/splits/pilot20_ids.txt LIMIT=3 bash scripts/run_omni.sh      # all thre
 Local models need (in their own environment): torch, transformers (>= 4.52 for
 Qwen2.5-Omni), accelerate, lm-format-enforcer, and for video qwen-omni-utils with a video
 reader (decord or a torchvision that has `io.read_video`). qwen-omni-utils reads the
-audio track through librosa; librosa >= 0.11 no longer accepts its audio objects
-("Invalid file: <audioread...>"), so use `librosa<0.11`.
+audio track through librosa's audioread fallback, which librosa 1.0 removed
+("Invalid file: <audioread...>"), so use `librosa<1.0`.
 
 ## Splits
 

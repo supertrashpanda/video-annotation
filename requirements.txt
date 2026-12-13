@@ -8,4 +8,4 @@ pyyaml>=6.0
 
 # Local open-weight models (GPU machine; not needed for the Gemini scripts), in their own env:
 #   torch, transformers>=4.52, accelerate, lm-format-enforcer>=0.10,
-#   qwen-omni-utils + a video reader (decord, or torchvision with io.read_video), librosa<0.11
+#   qwen-omni-utils + a video reader (decord, or torchvision with io.read_video), librosa<1.0
