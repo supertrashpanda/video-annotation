@@ -79,6 +79,8 @@ def generate(bundle: dict, video_path, system_prompt: str, user_message: str,
     video = {"type": "video", "video": str(video_path), "fps": ocfg.get("fps", 1)}
     if ocfg.get("max_pixels"):
         video["max_pixels"] = int(ocfg["max_pixels"])
+    if ocfg.get("max_frames"):          # cap on sampled frames; frames are spread evenly over the video
+        video["max_frames"] = int(ocfg["max_frames"])
     conversation = [
         {"role": "system", "content": [{"type": "text", "text": system_prompt}]},
         {"role": "user", "content": [video, {"type": "text", "text": user_message}]},
@@ -86,7 +88,7 @@ def generate(bundle: dict, video_path, system_prompt: str, user_message: str,
     try:
         text = processor.apply_chat_template(conversation, add_generation_prompt=True, tokenize=False)
         audios, images, videos = process_mm_info(conversation, use_audio_in_video=use_audio)
-        inputs = processor(text=text, audios=audios, images=images, videos=videos,
+        inputs = processor(text=text, audio=audios, images=images, videos=videos,
                            return_tensors="pt", padding=True, use_audio_in_video=use_audio)
         inputs = inputs.to(model.device).to(model.dtype)
         n_in = inputs["input_ids"].shape[1]
@@ -105,3 +107,16 @@ def generate(bundle: dict, video_path, system_prompt: str, user_message: str,
     finally:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+
+
+def free_gpu_memory() -> None:
+    """Release GPU memory still held by a failed call (an exception keeps its tensors
+    alive until it has been handled, so the cache cannot be emptied inside `generate`)."""
+    import gc
+    gc.collect()
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except ImportError:
+        pass
