@@ -58,7 +58,7 @@ describe_video:                # step 1: video -> text description
   output_dir: outputs/describe_video
   backend: gemini              # gemini | omni
   workers: 4
-  max_new_tokens: 4096         # local models; Gemini descriptions ran to ~4,500 tokens, so a
+  max_new_tokens: 2048         # local models; Gemini descriptions ran to ~4,500 tokens, so a
                                # longer one is cut off (finish_reason LENGTH is reported)
 
 classify_text:                 # step 2: description + title -> category. The prompt, codebook,

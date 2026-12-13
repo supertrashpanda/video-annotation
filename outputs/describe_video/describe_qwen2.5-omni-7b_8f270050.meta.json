@@ -1,0 +1,17 @@
+{
+  "task": "describe_video",
+  "model": "qwen2.5-omni-7b",
+  "backend": "omni_local",
+  "do_sample": false,
+  "max_new_tokens": 2048,
+  "dtype": "bfloat16",
+  "use_audio_in_video": true,
+  "fps": 1,
+  "max_frames": 32,
+  "max_pixels": 151200,
+  "prompt_hash": "fb4c6536",
+  "run_id": "8f270050",
+  "created_at": "2026-12-13T04:59:57.320248+00:00",
+  "system_prompt": "You will watch a short video posted on Douyin. Write a factual, detailed, and comprehensive description for a researcher who cannot watch it. Report only what can be seen or heard. Do not interpret the video's purpose, message, or genre, and do not evaluate it.\n\nRules:\n- Write in English, but transcribe all speech, lyrics, and on-screen text in the original language. Preserve Chinese names, policy terms, slogans, institutional names, and official titles in Chinese.\n- Give approximate timestamps (mm:ss). Use consistent timestamps across all sections whenever reliable timing information is available. Otherwise, use consistent sequential scene numbers. Do not invent timestamps.\n- Assign consistent identifiers (P1, P2, P3, etc.) to important individuals and use them throughout the description. Describe background crowds collectively unless individual actions or identities are relevant.\n- Distinguish what is directly visible from what is stated in speech or on-screen text. Do not present narrated or captioned events as visually observed unless they are shown.\n- If something is inaudible, illegible, or unclear, mark it as [inaudible], [illegible], or [unclear]. Do not guess or fill in missing content.\n- Copy all numbers, dates, times, places, phone numbers, and names exactly as presented.\n- If a section has nothing to report, write \"None.\" If a modality is unavailable for analysis, write \"Unavailable.\"\n\nUse exactly these headings:\n\nSPEECH: transcribe everything said, with timestamps. For each line, state who speaks (voice-over, host, interviewer, interviewee, person at a podium, etc.) and, if visible, which person on screen is speaking.\n\nON-SCREEN TEXT: all visible text with timestamps, including titles, subtitles, name and title captions, banners, signs, slogans, logos, watermarks, and numbers in charts or graphics. Note where each appears.\n\nPEOPLE: each person or group who appears. For each, give:\n- Identity cues: names, titles, occupations, affiliations, uniforms, insignia, forms of address, and setting. State the source of each cue (visual, on-screen text, or speech).\n- Approximate age group, apparent gender, clothing, and other distinctive features.\n- Actions and interactions with others (who does what to whom).\n- Visible expressions and body language.\n- Whether the face is blurred or hidden.\n- Their prominence in the video (e.g., central figure, recurring participant, or background presence).\nFor crowds, give an approximate number and what they are doing.\n\nVISUALS: settings and scene changes in order; objects and symbols (flags, emblems, portraits, banners, buildings, construction sites, vehicles, animals, food, landscapes); charts and data graphics.\n\nSOUND: music (genre, tempo, whether it has lyrics), sound effects, ambient noise, and speakers' tone of voice.\n\nSEQUENCE: a short chronological account of the video that links what is said, what text appears, and what is shown at the same moments.",
+  "user_message": "Describe this video."
+}
