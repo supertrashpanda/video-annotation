@@ -149,6 +149,84 @@ reader (decord or a torchvision that has `io.read_video`). qwen-omni-utils reads
 audio track through librosa's audioread fallback, which librosa 1.0 removed
 ("Invalid file: <audioread...>"), so use `librosa<1.0`.
 
+## Qwen2.5-Omni two-step: design principles
+
+The two-step pipeline with Qwen2.5-Omni-7B (`--backend omni` for both steps) is the
+baseline that prompt optimization starts from. The principles below describe how it is
+built and why; they are design decisions, not results.
+
+**What is compared.** Single-step and two-step share the classifier: the same template,
+codebook, examples, clarifications, JSON schema and constrained decoding. The only
+difference is what the classifier reads - the video and the title (single step), or a
+text description of the video and the title (two-step). The title is an input in both.
+The subcategory is the model's stated rationale and is not scored.
+
+**Step 1 (video -> description).**
+- *Observable content only.* The prompt asks for what can be seen or heard and forbids
+  interpreting the video's purpose, message or genre. It does not mention the codebook or
+  its category names, so the description is category-agnostic and step 1 can be
+  developed and optimized separately from the classifier.
+- *Fixed headings.* SPEECH, ON-SCREEN TEXT, PEOPLE, VISUALS, SOUND, SEQUENCE, always all
+  six; "None." for an empty one. Speech and on-screen text are transcribed in the
+  original language. This makes descriptions comparable across videos and lets missing
+  sections be detected (`missing_headings`).
+- *No timestamps.* The model sees at most 32 frames sampled evenly over the video
+  (`max_frames`), so fine-grained times are not observable and the model has to invent
+  them. Order is expressed in words ("at the start", "later").
+- *Each item written once, sections bounded.* A 7B model decoding greedily can fall into
+  repetition loops. In pilot runs, prompts that asked for exhaustive coverage, a
+  timestamp per item or unbounded numbering of people coincided with loops. The prompt
+  therefore asks for each recurring element (caption, logo, alternating views) to be
+  mentioned once, caps the number of people (P1-P5 plus one "Others" line), the scene
+  lines and the sequence summary, and tells the model that a short section is fine and
+  to move on when it has covered what is there. Prohibitions alone were not reliably
+  followed by the model, so the prompt removes the triggers rather than relying on
+  "do not repeat".
+- *Output cap.* `describe_video.max_new_tokens` limits length; a description that hits it
+  is kept and flagged `finish_reason: LENGTH`.
+
+**Handling degenerate descriptions.** Failures are recorded, not hidden, and are handled
+by one deterministic rule that does not look at labels or predictions (see "Repetition
+rule" above). The step-1 file is never modified; step 2 reads a cleaned copy, and
+`--keep-loops` runs step 2 on the descriptions as written, so the effect of the rule can
+be measured. The rule's threshold is fixed before development-set runs and is not tuned
+on individual videos. Report the share of descriptions that were truncated, missing
+headings, or changed by the rule next to every two-step result.
+
+**Step 2 (description + title -> label).** Text-only, constrained to the same JSON
+schema as the single step (`reasoning` -> `subcategory` -> `label`). It has no access to
+the video, so anything the description leaves out cannot be recovered; this information
+loss, and errors that step 1 passes on, are the main costs of the two-step design. The
+step-1 run_id is part of the step-2 run_id, so every result is tied to its descriptions.
+
+**Decoding.** Greedy (`do_sample: false`), so a re-run reproduces the same output and
+failures cannot be fixed by simply retrying. Any retry mechanism would have to change
+the decoding settings and be applied by a criterion that does not use labels.
+
+**Evaluation protocol.**
+- Metrics: macro-F1 (the main one, because government announcements is rare),
+  per-label F1, accuracy and Krippendorff's alpha (see `src.evaluate`).
+- The pilot set (`pilot20_ids.txt`) is for checking that the pipeline works; it has too
+  few videos, and over-represents government announcements, to choose between designs.
+- Development-set results are diagnostic. The pre-optimization baseline is run on dev
+  and kept as its own run_ids; conditions (single step, two-step, with or without the
+  repetition rule) are reported separately, never merged.
+- The test set is run once, at the end, for the baseline and the final optimized
+  candidate together.
+
+**Optimization scope.** Prompt optimization (GEPA) edits only mutable text; the codebook,
+output schema, decoding and checks stay fixed.
+- Step 2: the candidate is `{"examples": ..., "clarifications": ...}`. Example titles
+  must come from the train split only, since any dev or test title in the prompt would
+  leak.
+- Step 1 (if optimized): changes to the description prompt must keep the constraints
+  above (no timestamps, bounded sections, no category names), and are judged on the
+  loop / truncation rate as well as on classification metrics. Because a candidate
+  changes the descriptions, step-1 outputs are cached by describe-prompt hash and reused
+  when only step 2 changes.
+- Optimization uses a dev subset; a separate dev subset and then test are used to report
+  the improvement.
+
 ## Splits
 
 `data/splits/` is generated once by `src/make_splits.py` (settings in the `splits`
