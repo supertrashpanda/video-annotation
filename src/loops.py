@@ -25,7 +25,7 @@ import numpy as np
 
 MIN_PERIOD = 8       # characters; shorter blocks (e.g. "哈哈哈哈哈") are not treated as loops
 MAX_PERIOD = 600     # characters
-REPEATS = 3          # consecutive copies needed to count as a loop
+REPEATS = 5          # consecutive copies needed to count as a loop
 MAX_PASSES = 10      # a description can contain more than one loop
 
 RULE = {"name": "collapse_repeated_blocks", "min_period": MIN_PERIOD,

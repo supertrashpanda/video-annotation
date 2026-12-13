@@ -105,7 +105,7 @@ Outputs: `outputs/describe_video/`, `outputs/classify_text/`.
 **Repetition rule.** Small local models sometimes loop while writing a description (the
 same caption or list written again and again until the token limit). Before step 2
 reads a description, `src.loops` applies one fixed rule: a block of 8-600 characters
-repeated three or more times in a row is kept once, and an incomplete copy at the very
+repeated five or more times in a row is kept once, and an incomplete copy at the very
 end of a cut-off description is dropped. The rule uses only the text (not labels,
 predictions, or the finish reason), is applied to every description, and never changes
 the step-1 file. It is part of the step-2 run signature (`loop_rule`); `--keep-loops`
