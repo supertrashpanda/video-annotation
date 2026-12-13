@@ -92,12 +92,16 @@ python -m src.evaluate <classify_text run_id> --ids data/splits/dev_ids.txt
 
 Step 1 (`prompts/describe_video.md`) returns free text under the headings SPEECH,
 ON-SCREEN TEXT, PEOPLE, VISUALS, SOUND, SEQUENCE; a record missing any heading is kept
-and listed in `missing_headings`. Step 2 (`prompts/classify_text.md`) uses the same
-codebook and `examples` as the single-step prompt (not `clarifications`) and returns,
-for each category, `evidence` and `label` (0/1). A video belongs to exactly one
-category: with exactly one 1, `pred_label` is that category; with none it is `none`,
-with several `multiple` (field `n_positive`). Both count as errors in evaluation. The
-step-2 run_id includes the step-1 run_id, so each result is tied to its descriptions.
+and listed in `missing_headings`. Step 2 classifies exactly as the single-step pipeline
+does: the same template (`prompts/classify_video.md`), codebook, examples,
+clarifications, output (`reasoning` -> `subcategory` -> `label`, one category), JSON
+schema and checks, all taken from the `classify_video` config section. Only the input
+differs: the step-1 description and the title instead of the video and the title. The
+template's input sentences are filled by input mode (`video+title`, `video`,
+`description+title`; see `input_wording()` in `src/classify_video.py`). The step-2
+run_id includes the step-1 run_id, so each result is tied to its descriptions.
+`src.classify_text_open` runs step 2 with a local open-weight model (transformers, CPU
+or GPU; `slurm/classify_text_open_cpu.slurm` for ROAR) with the same prompt and checks.
 Outputs: `outputs/describe_video/`, `outputs/classify_text/`.
 
 ## Splits
@@ -222,13 +226,11 @@ config.yaml                 model, decoding, thinking, paths, concurrency
 codebooks/douyin_label.yaml codebook v2.0 (fixed): category + subcategory definitions,
                             adapted from Lu et al. (2025) Appendix D
 prompts/mutable/            mutable prompt components: examples, clarifications
-prompts/classify_video.md   prompt template; {codebook}, {examples}, {clarifications} etc.
+prompts/classify_video.md   classification template (single step and two-step step 2);
+                            {codebook}, {examples}, {clarifications}, {input_intro} etc.
                             are filled in by code
 prompts/describe_video.md   two-step pipeline, step 1: video -> text description
                             (headings SPEECH / ON-SCREEN TEXT / PEOPLE / VISUALS / SOUND / SEQUENCE)
-prompts/classify_text.md    two-step pipeline, step 2: title + description -> per-category
-                            JSON (evidence, label 0/1); {codebook} and {examples} are filled
-                            from the same files as classify_video
 data/
   raw.csv                   human-coded dataset (see "Data")
   splits/                   fixed train/dev/test ids, splits.csv, split_summary.csv

@@ -1,20 +1,16 @@
-"""Two-step pipeline, step 2: classify each video from its title and text description.
+"""Two-step pipeline, step 2: classify each video from its text description and title.
 
-Reads a description run written by src.describe_video, sends the post title and the
-description to Gemini with the classification prompt (prompts/classify_text.md, filled
-with the same codebook and examples as src.classify_video), and writes one record per
-video to outputs/classify_text/<codebook>_<model>_<run_id>.jsonl.
+The classification is identical to the single-step pipeline (src.classify_video): the
+same prompt template, codebook, examples, clarifications, output format (reasoning ->
+subcategory -> label, one category), JSON schema and parsing, all imported from
+src.classify_video and configured in its `classify_video` config section. The only
+difference is the input: instead of the video and its title, the model receives the
+text description written in step 1 (src.describe_video) and the title. The template's
+input wording comes from input mode "description+title".
 
-The model returns one entry per category ({"evidence": ..., "label": 0/1}). A video
-belongs to exactly one category, so exactly one label should be 1:
-  - exactly one 1   -> pred_label is that category
-  - no 1            -> pred_label "none"
-  - more than one 1 -> pred_label "multiple"
-"none" and "multiple" are kept as records and count as errors in src.evaluate; the
-field `n_positive` gives the number of 1s.
-
-The run_id covers the model and decoding settings, the prompt, the codebook and the
-description run_id, so step-2 results are tied to the descriptions they used.
+Output: outputs/classify_text/<codebook>_<model>_<run_id>.jsonl, with the same record
+fields as single-step runs, so src.evaluate treats both alike. The run_id covers the
+same settings as single-step plus the step-1 run_id.
 
 Usage (from the repository root):
     export GEMINI_API_KEY="..."
@@ -26,35 +22,20 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from src.codebook import Codebook, load_codebook, load_mutable
+from src.codebook import load_codebook, load_mutable
 from src.common import (append_jsonl, load_config, log_failure, now_iso, read_jsonl, resolve,
                         select_rows, short_hash)
 from src.describe_video import task_model
 
 TASK = "classify_text"
-NONE, MULTIPLE = "none", "multiple"
-USER_TEMPLATE = "Title: {desc}\n\nDescription:\n{description}"
-
-
-def category_key(name: str) -> str:
-    """'party-line propaganda' -> 'party_line_propaganda'."""
-    return re.sub(r"[^0-9a-z]+", "_", name.lower()).strip("_")
-
-
-def build_system_prompt(template: str, codebook: Codebook, mutable: dict) -> str:
-    for ph in ("{codebook}", "{examples}"):
-        if ph not in template:
-            raise ValueError(f"Prompt template has no {ph} placeholder.")
-    missing = [k for k in map(category_key, codebook.label_names) if f'"{k}"' not in template]
-    if missing:
-        raise ValueError(f"Prompt template does not name the output keys {missing}.")
-    return (template.replace("{codebook}", codebook.render())
-            .replace("{examples}", (mutable.get("examples") or "").strip() or "(none)")
-            .strip())
+SHARED = "classify_video"      # config section holding the shared classification settings
+MODE = "description+title"
+USER_TEMPLATE = ("Title posted with the video: {desc}\n\n"
+                 "Description of the video:\n{description}\n\n"
+                 "Read this description and classify the video according to the codebook.")
 
 
 def user_message(desc, description: str) -> str:
@@ -62,37 +43,38 @@ def user_message(desc, description: str) -> str:
     return USER_TEMPLATE.replace("{desc}", desc).replace("{description}", description.strip())
 
 
-def response_schema(codebook: Codebook):
-    from google.genai import types
-    keys = [category_key(n) for n in codebook.label_names]
-    entry = types.Schema(
-        type=types.Type.OBJECT,
-        properties={"evidence": types.Schema(type=types.Type.STRING),
-                    "label": types.Schema(type=types.Type.INTEGER, minimum=0, maximum=1)},
-        required=["evidence", "label"], property_ordering=["evidence", "label"])
-    return types.Schema(type=types.Type.OBJECT, properties={k: entry for k in keys},
-                        required=keys, property_ordering=keys)
+def shared_setup(cfg: dict) -> dict:
+    """Codebook, prompt and output options exactly as the single-step pipeline builds them."""
+    from src.classify_video import build_system_prompt
+    scfg = cfg[SHARED]
+    codebook = load_codebook(scfg["codebook"])
+    include_reasoning = bool(scfg.get("include_reasoning", True))
+    include_subcategory = bool(scfg.get("include_subcategory", True)) and codebook.has_subcategories
+    mutable_path = scfg.get("mutable_prompt")
+    mutable = load_mutable(mutable_path, codebook) if mutable_path else {}
+    template = resolve(scfg["prompt_template"]).read_text(encoding="utf-8")
+    system_prompt = build_system_prompt(template, codebook, mutable, include_reasoning,
+                                        include_subcategory, mode=MODE)
+    return {"codebook": codebook, "include_reasoning": include_reasoning,
+            "include_subcategory": include_subcategory, "mutable_path": mutable_path,
+            "mutable": mutable, "system_prompt": system_prompt}
 
 
-def parse_response(text: str, codebook: Codebook) -> dict:
-    if not text:
-        raise RuntimeError("empty response")
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        raise RuntimeError(f"response is not valid JSON: {text[:200]!r}")
-    per, positive = {}, []
-    for name in codebook.label_names:
-        key = category_key(name)
-        item = data.get(key)
-        if not isinstance(item, dict) or str(item.get("label")).strip() not in ("0", "1"):
-            raise RuntimeError(f"missing or invalid entry for {key!r}: {item!r}")
-        lab = int(str(item["label"]).strip())
-        per[key] = {"evidence": item.get("evidence"), "label": lab}
-        if lab == 1:
-            positive.append(name)
-    pred = positive[0] if len(positive) == 1 else (NONE if not positive else MULTIPLE)
-    return {"label": pred, "n_positive": len(positive), "categories": per}
+def shared_settings(s: dict, desc_recs: list[dict]) -> dict:
+    """Run-signature entries shared by the Gemini and open-weight step-2 runs."""
+    return {
+        "input": MODE,
+        "include_reasoning": s["include_reasoning"],
+        "include_subcategory": s["include_subcategory"],
+        "shots": 0,
+        "prompt_hash": short_hash(s["system_prompt"] + "\n\n" + USER_TEMPLATE),
+        "codebook": s["codebook"].name,
+        "codebook_hash": s["codebook"].hash,
+        "mutable_prompt": str(s["mutable_path"]) if s["mutable_path"] else None,
+        "mutable_hash": short_hash(s["mutable"]) if s["mutable"] else None,
+        "description_run_id": desc_recs[0].get("run_id"),
+        "description_model": desc_recs[0].get("model"),
+    }
 
 
 def find_description_run(arg: str, cfg: dict) -> Path:
@@ -106,41 +88,65 @@ def find_description_run(arg: str, cfg: dict) -> Path:
     return hits[0]
 
 
-def classify_one(rec, cfg, client, model, gen_config, codebook, run_info, out_path,
-                 failed_log) -> bool:
-    from src import gemini_utils as gu
-    vid = rec["vid"]
-    try:
-        msg = user_message(rec.get(cfg["data"].get("desc_col", "desc")), rec["description"])
-        resp = gu.generate(client, model, [msg], gen_config, cfg["gemini"].get("max_retries", 5))
-        if not resp.text:
-            raise RuntimeError(f"empty response (finish_reason={gu.finish_reason(resp)})")
-        pred = parse_response(resp.text, codebook)
-    except Exception as e:
-        print(f"FAIL {vid}: {str(e)[:200]}")
-        log_failure(failed_log, vid, TASK, e)
-        return False
+def load_descriptions(arg: str, cfg: dict, ids: str | None, limit: int | None):
+    import pandas as pd
+    desc_file = find_description_run(arg, cfg)
+    recs = [r for r in read_jsonl(desc_file) if r.get("description")]
+    if not recs:
+        raise SystemExit(f"No descriptions in {desc_file}")
+    df = pd.DataFrame(recs).drop_duplicates("vid", keep="last")
+    return desc_file, recs, select_rows(df, ids, limit)
 
+
+def make_record(rec: dict, pred: dict, cfg: dict, extra: dict) -> dict:
+    """Same fields as a single-step record; description run fields replace the video ones."""
     label_col = cfg["data"]["label_col"]
-    append_jsonl(out_path, {
-        "vid": vid,
+    return {
+        "vid": rec["vid"],
         "video_id": rec.get("video_id"),
         "pred_label": pred["label"],
-        "n_positive": pred["n_positive"],
-        "categories": pred["categories"],
-        # evidence of the chosen category, in the place evaluate.py looks for reasoning
-        "reasoning": pred["categories"].get(category_key(pred["label"]), {}).get("evidence"),
+        "pred_subcategory": pred["subcategory"],
+        "subcategory_consistent": pred["subcategory_consistent"],
+        "reasoning": pred["reasoning"],
         "human_label": rec.get("human_label"),
         **{c: rec.get(c) for c in cfg["data"].get("extra_cols", []) if c != label_col},
         "description_missing_headings": rec.get("missing_headings"),
+        **extra,
+        "generated_at": now_iso(),
+    }
+
+
+def print_result(rec: dict, pred: dict, prefix: str = "") -> None:
+    mark = "✓" if pred["label"] == rec.get("human_label") else "·"
+    sub = (f" [{pred['subcategory']}{'' if pred['subcategory_consistent'] in (True, None) else ' - INCONSISTENT'}]"
+           if pred["subcategory"] else "")
+    print(f"{prefix}{mark} {rec['vid']}: {pred['label']}{sub}  (human: {rec.get('human_label')})",
+          flush=True)
+
+
+def summary(out_path: Path) -> None:
+    recs = read_jsonl(out_path)
+    if recs:
+        acc = sum(r["pred_label"] == r["human_label"] for r in recs) / len(recs)
+        print(f"Raw agreement with human labels so far: {acc:.1%} (n={len(recs)})")
+
+
+def classify_one(rec, cfg, client, model, gen_config, s, run_info, out_path, failed_log) -> bool:
+    from src import gemini_utils as gu
+    from src.classify_video import parse_response
+    try:
+        msg = user_message(rec.get(cfg["data"].get("desc_col", "desc")), rec["description"])
+        resp = gu.generate(client, model, [msg], gen_config, cfg["gemini"].get("max_retries", 5))
+        pred = parse_response(resp, s["codebook"], s["include_reasoning"], s["include_subcategory"])
+    except Exception as e:
+        print(f"FAIL {rec['vid']}: {str(e)[:200]}")
+        log_failure(failed_log, rec["vid"], TASK, e)
+        return False
+    append_jsonl(out_path, make_record(rec, pred, cfg, {
         "finish_reason": gu.finish_reason(resp),
         "model_version": getattr(resp, "model_version", None),
-        **gu.usage(resp),
-        **run_info,
-        "generated_at": now_iso(),
-    })
-    mark = "✓" if pred["label"] == rec.get("human_label") else "·"
-    print(f"{mark} {vid}: {pred['label']}  (human: {rec.get('human_label')})")
+        **gu.usage(resp), **run_info}))
+    print_result(rec, pred)
     return True
 
 
@@ -157,47 +163,21 @@ def main():
     cfg = load_config(args.config)
     tcfg, gcfg = cfg[TASK], cfg["gemini"]
     model = task_model(cfg, TASK)
-
-    codebook = load_codebook(tcfg["codebook"])
-    mutable_path = tcfg.get("mutable_prompt")
-    mutable = load_mutable(mutable_path, codebook) if mutable_path else {}
-    template = resolve(tcfg["prompt_template"]).read_text(encoding="utf-8")
-    system_prompt = build_system_prompt(template, codebook, mutable)
-
-    desc_file = find_description_run(args.descriptions, cfg)
-    desc_recs = [r for r in read_jsonl(desc_file) if r.get("description")]
-    if not desc_recs:
-        raise SystemExit(f"No descriptions in {desc_file}")
-    desc_run_id = desc_recs[0].get("run_id")
+    s = shared_setup(cfg)
+    desc_file, desc_recs, df = load_descriptions(args.descriptions, cfg, args.ids, args.limit)
 
     from src.gemini_utils import thinking_settings
-    settings = {
-        "task": TASK,
-        "model": model,
-        "temperature": gcfg.get("temperature", 0.0),
-        "seed": gcfg.get("seed"),
-        "thinking": thinking_settings(gcfg),
-        "prompt_hash": short_hash(system_prompt + "\n\n" + USER_TEMPLATE),
-        "codebook": codebook.name,
-        "codebook_hash": codebook.hash,
-        "mutable_prompt": str(mutable_path) if mutable_path else None,
-        "mutable_hash": short_hash(mutable.get("examples") or "") if mutable else None,
-        "description_run_id": desc_run_id,
-        "description_model": desc_recs[0].get("model"),
-    }
+    settings = {"task": TASK, "model": model, "temperature": gcfg.get("temperature", 0.0),
+                "seed": gcfg.get("seed"), "thinking": thinking_settings(gcfg),
+                **shared_settings(s, desc_recs)}
     run_id = short_hash(settings)
     run_info = {"run_id": run_id, **{k: v for k, v in settings.items() if k != "task"}}
 
     out_dir = resolve(tcfg["output_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
-    stem = f"{codebook.name}_{model}_{run_id}"
+    stem = f"{s['codebook'].name}_{model}_{run_id}"
     out_path = out_dir / f"{stem}.jsonl"
     failed_log = out_dir / f"{stem}_failed.log"
-
-    # Select videos among those that have a description (latest record per vid).
-    import pandas as pd
-    df = pd.DataFrame(desc_recs).drop_duplicates("vid", keep="last")
-    df = select_rows(df, args.ids, args.limit)
     done = {r["vid"] for r in read_jsonl(out_path) if r.get("pred_label")}
     todo = df[~df["vid"].isin(done)]
 
@@ -207,7 +187,7 @@ def main():
 
     if args.dry_run:
         print("=" * 30 + " SYSTEM PROMPT " + "=" * 30)
-        print(system_prompt)
+        print(s["system_prompt"])
         print("=" * 30 + " USER MESSAGE " + "=" * 31)
         ex = (todo if len(todo) else df).iloc[0]
         print(user_message(ex.get(cfg["data"].get("desc_col", "desc")), ex["description"]))
@@ -218,19 +198,23 @@ def main():
     meta_path = out_dir / f"{stem}.meta.json"
     if not meta_path.exists():
         meta_path.write_text(json.dumps({**settings, "run_id": run_id, "created_at": now_iso(),
-                                         "system_prompt": system_prompt, "user_message": USER_TEMPLATE,
-                                         "codebook_path": str(codebook.path),
+                                         "system_prompt": s["system_prompt"],
+                                         "user_message": USER_TEMPLATE,
+                                         "codebook_path": str(s["codebook"].path),
                                          "description_file": str(desc_file)},
                                         indent=2, ensure_ascii=False), encoding="utf-8")
 
     from src import gemini_utils as gu
+    from src.classify_video import response_schema
     client = gu.make_client()
-    gen_config = gu.build_generation_config(gcfg, system_prompt, response_schema(codebook))
+    gen_config = gu.build_generation_config(
+        gcfg, s["system_prompt"],
+        response_schema(s["codebook"], s["include_reasoning"], s["include_subcategory"]))
 
     ok = 0
     rows = todo.to_dict("records")
     with ThreadPoolExecutor(max_workers=tcfg.get("workers", 4)) as pool:
-        futs = [pool.submit(classify_one, r, cfg, client, model, gen_config, codebook, run_info,
+        futs = [pool.submit(classify_one, r, cfg, client, model, gen_config, s, run_info,
                             out_path, failed_log) for r in rows]
         for i, f in enumerate(as_completed(futs), 1):
             ok += bool(f.result())
@@ -240,12 +224,7 @@ def main():
     print(f"\nDone: {ok} classified, {len(rows) - ok} failed. Results: {out_path}")
     if len(rows) - ok:
         print(f"Failures logged to {failed_log}. Re-run the same command to retry them.")
-    recs = read_jsonl(out_path)
-    if recs:
-        acc = sum(r["pred_label"] == r["human_label"] for r in recs) / len(recs)
-        bad = sum(r["n_positive"] != 1 for r in recs)
-        print(f"Raw agreement with human labels so far: {acc:.1%} (n={len(recs)}); "
-              f"{bad} with no or several categories marked 1")
+    summary(out_path)
 
 
 if __name__ == "__main__":

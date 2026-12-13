@@ -23,9 +23,6 @@ import json
 import yaml
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from google.genai import types
-
-from src import gemini_utils as gu
 from src.codebook import MUTABLE_KEYS, Codebook, load_codebook, load_mutable
 from src.common import (append_jsonl, load_config, load_dataset, log_failure, now_iso,
                         read_jsonl, resolve, select_rows, short_hash, video_path)
@@ -43,15 +40,37 @@ def user_message(desc: str | None, include_desc: bool) -> str:
     return TITLE_TEMPLATE.replace("{desc}", desc) + USER_MESSAGE
 
 
-def input_wording(include_desc: bool) -> dict:
-    """Template wording that depends on whether the title is part of the input."""
-    if include_desc:
-        return {"{title_intro}": ", and read the title the account posted with it",
+# How the input is described in the prompt; everything else in the prompt is shared.
+#   "video"             single-step, video only (ablation)
+#   "video+title"       single-step, video and its post title (default)
+#   "description+title" two-step, step 2: text description of the video and its title
+INPUT_MODES = ("video", "video+title", "description+title")
+VIDEO_INTRO = ("You will watch one short video, including its visuals, audio, speech, music, "
+               "and on-screen text")
+
+
+def input_wording(mode: str) -> dict:
+    """Template wording that depends on what the model receives as input."""
+    if mode == "video+title":
+        return {"{input_intro}": VIDEO_INTRO + ", and read the title the account posted with it",
                 "{evidence}": "the video (visuals, audio, speech, and on-screen text) together with "
                               "its title"}
-    return {"{title_intro}": "",
-            "{evidence}": "what is shown and said in the video itself: visuals, audio, speech, "
-                          "and on-screen text"}
+    if mode == "video":
+        return {"{input_intro}": VIDEO_INTRO,
+                "{evidence}": "what is shown and said in the video itself: visuals, audio, speech, "
+                              "and on-screen text"}
+    if mode == "description+title":
+        return {"{input_intro}": ("You will read a text description of one short video, written by "
+                                  "another model that watched the video (marks such as [inaudible], "
+                                  "[illegible], or [unclear] mean that content could not be made "
+                                  "out), together with the title the account posted with it"),
+                "{evidence}": "the description of the video (speech, on-screen text, people, "
+                              "visuals, sound, and sequence) together with its title"}
+    raise ValueError(f"unknown input mode {mode!r}; expected one of {INPUT_MODES}")
+
+
+def input_mode(include_desc: bool) -> str:
+    return "video+title" if include_desc else "video"
 
 
 # ───────────────────────── prompt ─────────────────────────
@@ -75,7 +94,7 @@ def output_instructions(include_reasoning: bool, include_subcategory: bool) -> s
 
 def build_system_prompt(template: str, codebook: Codebook, mutable: dict, include_reasoning: bool,
                         include_subcategory: bool, include_desc: bool = True,
-                        few_shot_block: str = "") -> str:
+                        few_shot_block: str = "", mode: str | None = None) -> str:
     """Fixed parts (template, codebook, output format) + mutable components
     (examples, clarifications). str.replace rather than str.format so braces inside the
     inserted text are safe."""
@@ -83,7 +102,7 @@ def build_system_prompt(template: str, codebook: Codebook, mutable: dict, includ
         if f"{{{key}}}" not in template:
             raise ValueError(f"Prompt template has no {{{key}}} placeholder.")
     out = template.replace("{codebook}", codebook.render())
-    for placeholder, text in input_wording(include_desc).items():
+    for placeholder, text in input_wording(mode or input_mode(include_desc)).items():
         out = out.replace(placeholder, text)
     for key in MUTABLE_KEYS:
         out = out.replace(f"{{{key}}}", (mutable.get(key) or "").strip() or "(none)")
@@ -95,7 +114,8 @@ def build_system_prompt(template: str, codebook: Codebook, mutable: dict, includ
 
 
 def response_schema(codebook: Codebook, include_reasoning: bool,
-                    include_subcategory: bool) -> types.Schema:
+                    include_subcategory: bool):
+    from google.genai import types
     props = {"label": types.Schema(type=types.Type.STRING, enum=codebook.label_names)}
     order = ["label"]
     if include_subcategory:
@@ -112,6 +132,7 @@ def parse_response(resp, codebook: Codebook, include_reasoning: bool,
                    include_subcategory: bool) -> dict:
     text = resp.text
     if not text:
+        from src import gemini_utils as gu
         raise RuntimeError(f"empty response (finish_reason={gu.finish_reason(resp)})")
     try:
         data = json.loads(text)
@@ -134,6 +155,7 @@ def parse_response(resp, codebook: Codebook, include_reasoning: bool,
 # ───────────────────────── main ─────────────────────────
 def classify_one(row, cfg, client, model, gen_config, codebook, include_reasoning,
                  include_subcategory, include_desc, run_info, out_path, failed_log) -> bool:
+    from src import gemini_utils as gu
     vid = row["vid"]
     path = video_path(cfg, vid)
     gcfg = cfg["gemini"]
@@ -181,6 +203,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="print prompt and run info, make no API calls")
     args = ap.parse_args()
 
+    from src import gemini_utils as gu
     cfg = load_config(args.config)
     tcfg, gcfg = cfg[TASK], cfg["gemini"]
     model = gcfg["model"]

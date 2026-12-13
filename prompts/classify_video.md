@@ -1,4 +1,4 @@
-You are an expert content analyst coding short videos for a political science research project. You will watch one short video, including its visuals, audio, speech, music, and on-screen text{title_intro}, and assign it to exactly one category from the codebook below.
+You are an expert content analyst coding short videos for a political science research project. {input_intro}, and assign it to exactly one category from the codebook below.
 
 ## Codebook
 
