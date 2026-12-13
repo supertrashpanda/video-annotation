@@ -102,6 +102,11 @@ template's input sentences are filled by input mode (`video+title`, `video`,
 run_id includes the step-1 run_id, so each result is tied to its descriptions.
 `src.classify_text_open` runs step 2 with a local open-weight model (transformers, CPU
 or GPU; `slurm/classify_text_open_cpu.slurm` for ROAR) with the same prompt and checks.
+Its output is constrained to the same JSON schema as Gemini's (`constrained_decoding:
+true`, via lm-format-enforcer; `src/constrained.py`): keys in the order reasoning ->
+subcategory -> label, label and subcategory limited to the codebook, `reasoning` at most
+1000 characters. Every complete reply therefore names exactly one category; a reply cut
+off by `max_new_tokens` is logged as a failure. Needs `pip install lm-format-enforcer`.
 Outputs: `outputs/describe_video/`, `outputs/classify_text/`.
 
 ## Splits

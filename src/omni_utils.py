@@ -36,7 +36,9 @@ def extract_json(text: str) -> dict:
     free text that is *supposed* to be JSON. If the model writes two objects, the last
     one is taken (same rule as the earlier Claude pipeline)."""
     cleaned = re.sub(r"```(?:json)?", "", text or "")
-    dec, found, i = json.JSONDecoder(), [], 0
+    # strict=False accepts raw control characters (e.g. a literal newline) inside strings,
+    # which local models sometimes emit; the object is re-serialised with json.dumps after.
+    dec, found, i = json.JSONDecoder(strict=False), [], 0
     while True:
         i = cleaned.find("{", i)
         if i < 0:

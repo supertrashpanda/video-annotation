@@ -66,6 +66,8 @@ classify_text_open:            # step 2 with a local open-weight model (src.clas
   model_path: Qwen/Qwen3-8B    # local folder or Hugging Face id; --model-path overrides
   dtype: bfloat16
   enable_thinking: false       # Qwen3 chat-template switch; thinking is very slow on CPU
+  constrained_decoding: true   # restrict the reply to the output JSON schema (lm-format-enforcer):
+                               # one label from the codebook, as with Gemini's response_schema
   max_new_tokens: 1024
 
 gemini:

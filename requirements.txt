@@ -5,3 +5,6 @@ google-genai>=1.51
 pandas>=2.0
 requests>=2.31
 pyyaml>=6.0
+
+# Local open-weight models (ROAR; not needed for the Gemini scripts):
+#   torch, transformers, accelerate, lm-format-enforcer>=0.10

@@ -4,9 +4,12 @@ Same classification as src.classify_text (Gemini) and src.classify_video (single
 step): same prompt, codebook, examples, clarifications, output (reasoning ->
 subcategory -> label) and label checks, imported from there. Differences: the model
 runs locally with Hugging Face transformers (CPU or GPU), one video at a time, greedy
-decoding, and there is no schema-constrained output: the JSON is parsed from the reply
-(the last JSON object is used). A reply that cannot be parsed, or names a label or
-subcategory not in the codebook, is logged as a failure and retried on the next run.
+decoding. With `constrained_decoding: true` (default) the reply is constrained to the
+same JSON schema as Gemini's (src.constrained, lm-format-enforcer): reasoning ->
+subcategory -> label, label and subcategory limited to the codebook, so every reply
+names exactly one category. Without it the JSON is parsed from free text (the last JSON
+object is used). A reply that still cannot be parsed or checked (e.g. cut off by
+max_new_tokens) is logged as a failure and retried on the next run.
 
 Output goes to outputs/classify_text/ like the Gemini runs, so src.evaluate works the same.
 
@@ -42,10 +45,20 @@ def load_model(ocfg: dict):
     path = str(local) if local.exists() else ocfg["model_path"]   # else a Hugging Face model id
     tok = AutoTokenizer.from_pretrained(path)
     model = AutoModelForCausalLM.from_pretrained(path, dtype=dtype).to(device).eval()
-    return {"model": model, "tokenizer": tok, "torch": torch, "device": device}
+    bundle = {"model": model, "tokenizer": tok, "torch": torch, "device": device,
+              "constraint_data": None}
+    if ocfg.get("constrained_decoding", True):
+        from src import constrained
+        t0 = time.time()
+        bundle["constraint_data"] = constrained.tokenizer_data(
+            tok, getattr(model.generation_config, "eos_token_id", None))
+        print(f"Constrained decoding ({constrained.LIBRARY}): tokenizer prepared in "
+              f"{time.time() - t0:.0f}s")
+    return bundle
 
 
-def generate(bundle: dict, system_prompt: str, msg: str, ocfg: dict) -> dict:
+def generate(bundle: dict, system_prompt: str, msg: str, ocfg: dict,
+             schema: dict | None = None) -> dict:
     model, tok, torch = bundle["model"], bundle["tokenizer"], bundle["torch"]
     messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": msg}]
     kwargs = {}
@@ -55,10 +68,15 @@ def generate(bundle: dict, system_prompt: str, msg: str, ocfg: dict) -> dict:
     inputs = tok(text, return_tensors="pt").to(bundle["device"])
     n_in = int(inputs["input_ids"].shape[1])
     max_new = int(ocfg.get("max_new_tokens", 1024))
+    gen = {}
+    if schema is not None and bundle.get("constraint_data") is not None:
+        from src import constrained
+        gen["prefix_allowed_tokens_fn"] = constrained.prefix_allowed_tokens_fn(
+            bundle["constraint_data"], schema)
     t0 = time.time()
     with torch.inference_mode():
         out = model.generate(**inputs, do_sample=False, max_new_tokens=max_new,
-                             temperature=None, top_p=None, top_k=None)
+                             temperature=None, top_p=None, top_k=None, **gen)
     new_ids = out[0, n_in:]
     n_out = int(new_ids.shape[0])
     reply = tok.decode(new_ids, skip_special_tokens=True).strip()
@@ -78,7 +96,7 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="print prompt and run info, load no model")
     args = ap.parse_args()
 
-    from src.classify_video import parse_response
+    from src.classify_video import json_schema, parse_response
     cfg = load_config(args.config)
     ocfg = dict(cfg[TASK])
     if args.model_path:
@@ -92,6 +110,11 @@ def main():
                 "enable_thinking": ocfg.get("enable_thinking"),
                 "max_new_tokens": int(ocfg.get("max_new_tokens", 1024)),
                 **shared_settings(s, desc_recs)}
+    constrained_on = bool(ocfg.get("constrained_decoding", True))
+    if constrained_on:   # added only when on, so earlier unconstrained runs keep their run_id
+        settings["constrained_decoding"] = "lm-format-enforcer"
+    schema = json_schema(s["codebook"], s["include_reasoning"], s["include_subcategory"]) \
+        if constrained_on else None
     run_id = short_hash(settings)
     run_info = {"run_id": run_id, **{k: v for k, v in settings.items() if k != "task"}}
 
@@ -133,7 +156,7 @@ def main():
     for i, rec in enumerate(todo.to_dict("records"), 1):
         try:
             msg = user_message(rec.get(cfg["data"].get("desc_col", "desc")), rec["description"])
-            resp = generate(bundle, s["system_prompt"], msg, ocfg)
+            resp = generate(bundle, s["system_prompt"], msg, ocfg, schema)
             try:
                 clean = json.dumps(extract_json(resp["text"]), ensure_ascii=False)
             except json.JSONDecodeError:

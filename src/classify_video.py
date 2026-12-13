@@ -113,6 +113,28 @@ def build_system_prompt(template: str, codebook: Codebook, mutable: dict, includ
             .strip())
 
 
+REASONING_MAX_CHARS = 1000   # local constrained decoding only; the prompt asks for 2-4 sentences
+
+
+def json_schema(codebook: Codebook, include_reasoning: bool, include_subcategory: bool) -> dict:
+    """The output schema as plain JSON Schema, for local models with constrained decoding
+    (src.constrained). Same fields, values and order as response_schema below:
+    reasoning -> subcategory -> label; label and subcategory limited to the codebook.
+    `reasoning` is capped at REASONING_MAX_CHARS so a model that keeps writing cannot use
+    up max_new_tokens before the label: the string is closed at the cap and the JSON is
+    completed."""
+    props = {"label": {"type": "string", "enum": list(codebook.label_names)}}
+    order = ["label"]
+    if include_subcategory:
+        props["subcategory"] = {"type": "string", "enum": list(codebook.subcategory_names)}
+        order = ["subcategory"] + order
+    if include_reasoning:
+        props["reasoning"] = {"type": "string", "maxLength": REASONING_MAX_CHARS}
+        order = ["reasoning"] + order
+    return {"type": "object", "properties": {k: props[k] for k in order}, "required": order,
+            "additionalProperties": False}
+
+
 def response_schema(codebook: Codebook, include_reasoning: bool,
                     include_subcategory: bool):
     from google.genai import types
