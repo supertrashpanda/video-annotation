@@ -1,0 +1,63 @@
+{
+  "n": 18,
+  "accuracy": 0.7777777777777778,
+  "macro_f1": 0.7882936507936508,
+  "macro_f1_labels": [
+    "party-line propaganda",
+    "moral society",
+    "government announcements",
+    "entertainment"
+  ],
+  "labels_without_human_examples": [],
+  "krippendorff_alpha": 0.6989247311827957,
+  "per_label": [
+    {
+      "label": "party-line propaganda",
+      "n_human": 5,
+      "n_pred": 3,
+      "precision": 1.0,
+      "recall": 0.6,
+      "f1": 0.75
+    },
+    {
+      "label": "moral society",
+      "n_human": 3,
+      "n_pred": 2,
+      "precision": 1.0,
+      "recall": 0.6667,
+      "f1": 0.8
+    },
+    {
+      "label": "government announcements",
+      "n_human": 5,
+      "n_pred": 9,
+      "precision": 0.5556,
+      "recall": 1.0,
+      "f1": 0.7143
+    },
+    {
+      "label": "entertainment",
+      "n_human": 5,
+      "n_pred": 4,
+      "precision": 1.0,
+      "recall": 0.8,
+      "f1": 0.8889
+    }
+  ],
+  "subcategory_consistent": 1.0,
+  "tokens_mean": {
+    "prompt_tokens": 4552.9,
+    "output_tokens": 88.1,
+    "thinking_tokens": null,
+    "total_tokens": 4641.1
+  },
+  "tokens_total": {
+    "prompt_tokens": 81953,
+    "output_tokens": 1586,
+    "thinking_tokens": 0,
+    "total_tokens": 83539
+  },
+  "run_file": "/course-data/ykl5847/work/video-annotation/outputs/classify_video/douyin_label_qwen2.5-omni-7b_955097dc.jsonl",
+  "ids_file": "data/splits/pilot20_ids.txt",
+  "evaluated_at": "2026-12-13T01:08:39.539900+00:00"
+}

@@ -17,3 +17,6 @@ logs/
 *.mp4
 *.mov
 ykl5847@*/
+!outputs/classify_text/
+!outputs/classify_video/
+!outputs/evaluate/
