@@ -1,0 +1,8 @@
+2026-12-13T00:54:10.113092+00:00	v0200fa40000bs88f17sumhgvdpiq86g	classify_video	
+2026-12-13T00:54:10.307191+00:00	v0d00fg10000c1n79tmohjmnc2in7980	classify_video	
+2026-12-13T00:54:10.490169+00:00	v0300fg10000c2n0d8pmpr74r1gk0mog	classify_video	
+2026-12-13T00:54:10.678142+00:00	v0300f850000bv49rfijnp3pdck2heug	classify_video	
+2026-12-13T00:57:12.572436+00:00	v0200fa40000bs88f17sumhgvdpiq86g	classify_video	Invalid file: <audioread.ffdec.FFmpegAudioFile object at 0x7548305cb620>
+2026-12-13T00:57:12.824956+00:00	v0d00fg10000c1n79tmohjmnc2in7980	classify_video	Invalid file: <audioread.ffdec.FFmpegAudioFile object at 0x754831044f50>
+2026-12-13T00:57:13.056860+00:00	v0300fg10000c2n0d8pmpr74r1gk0mog	classify_video	Invalid file: <audioread.ffdec.FFmpegAudioFile object at 0x754831044f50>
+2026-12-13T00:57:13.290958+00:00	v0300f850000bv49rfijnp3pdck2heug	classify_video	Invalid file: <audioread.ffdec.FFmpegAudioFile object at 0x7548305028b0>
